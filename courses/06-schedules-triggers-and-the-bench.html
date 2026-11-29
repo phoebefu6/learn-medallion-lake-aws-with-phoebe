@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 6 of 6. AWS Glue triggers and workflows, what fails at 3am and who finds out, then the layer-promotion bench: real order rows run through Raw, Bronze, Silver and Gold in your browser, with a trap and a break button.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Schedules, triggers and the bench - learn medallion lake aws with phoebe">
+<meta property="og:description" content="Session 6 of 6. Four ways a Glue job starts, loud and quiet failures, and a bench that promotes 4,232 real rows through three gates and scores Gold against a reference.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/courses/06-schedules-triggers-and-the-bench.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Schedules, triggers and the bench - learn medallion lake aws with phoebe">
+<meta name="twitter:description" content="Session 6 of 6. Climb five rungs of checks and watch which Gold numbers were wrong all along.">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 6 · Schedules, triggers and the bench - learn medallion lake aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-medallion-lake-aws-with-phoebe</a> / Session 6 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Medallion Lake on AWS with Phoebe · Session 6 of 6</div>
+    <h1>Schedules, triggers and the <span class="accent">bench</span></h1>
+    <p class="sub">Three jobs that each work when you run them by hand are not yet a lake. Something has to start them in order, every night, and something has to tell a person when one of them stops. Tonight we wire Ironbark Freight's three jobs into one AWS Glue workflow, separate the failures that announce themselves from the ones that do not, and then run real rows through every gate on a bench that can report a worse number.</p>
+    <div class="chip-row">
+      <span class="chip level">🔴 Capstone</span>
+      <span class="chip audience">Builders who have met all four layers</span>
+      <span class="chip audience">No AWS account needed: the bench runs in this page</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · Triggers, failures, gates</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: the bench</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">Sessions 2 to 5 built one layer each for the Constructed Ironbark Freight example: a Raw landing layout, a Bronze extract job with a bookmark, a Silver job with data quality rules and a quarantine, and a Gold table with a partition key and a contract. The question has not changed: for each row, which layer has it earned, and what check proves it? Tonight a schedule asks that question every night without you, and a bench asks it of 4,232 real rows while you watch.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> Ironbark Freight's nightly workflow on one page, its failure plan (who is told, by what, for which state), and a promotion scorecard you filled in yourself: six runs of the same rows, with the Gold numbers that were wrong at each rung and the check that fixed them.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers Glue triggers, schedules and workflows</span>
+      <h2>Four ways a job starts</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">In AWS Glue, a trigger is the object that starts jobs. The Glue API lists four types: scheduled (a cron expression), conditional (fires when watched jobs reach a state), on-demand (fires when you activate it) and event (an Amazon EventBridge event starts a workflow). The concepts page of the Developer Guide still counts three, because the event type arrived with workflows. A workflow is the container that draws the triggers and jobs as one graph and runs them as one unit.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 298" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ironbark's constructed nightly workflow. A start trigger on a schedule at 18:00 UTC starts the job bronze-orders. A conditional trigger that fires if it succeeded starts the job silver-orders. A second conditional trigger that fires if that succeeded starts the job gold-daily. Separately, a conditional trigger that fires when any job is failed or timed out starts the job notify-oncall.">
+        <defs>
+          <filter id="m6aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="13" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m6aAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m6aL { font: 700 12px Inter, sans-serif; fill: #2B1D17; }
+          .m6aS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m6aG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m6aA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m6aR { font: 800 11px Inter, sans-serif; fill: #991B1B; }
+          .m6aN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m6aA" x="30" y="28">IRONBARK'S NIGHTLY WORKFLOW (CONSTRUCTED)</text>
+
+        <g filter="url(#m6aSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="50" width="150" height="62" rx="10" transform="rotate(-0.6 105 81)" fill="#E8B84A"/>
+          <rect x="220" y="50" width="150" height="62" rx="10" transform="rotate(0.5 295 81)" fill="#FAF1EC"/>
+          <rect x="410" y="50" width="150" height="62" rx="10" transform="rotate(-0.5 485 81)" fill="#E8B84A"/>
+          <rect x="600" y="50" width="150" height="62" rx="10" transform="rotate(0.6 675 81)" fill="#FAF1EC"/>
+          <rect x="600" y="170" width="150" height="62" rx="10" transform="rotate(-0.5 675 201)" fill="#E8B84A"/>
+          <rect x="410" y="170" width="150" height="62" rx="10" transform="rotate(0.5 485 201)" fill="#FAF1EC"/>
+          <rect x="30" y="170" width="165" height="62" rx="10" transform="rotate(0.5 112 201)" fill="#E8B84A"/>
+          <rect x="235" y="170" width="150" height="62" rx="10" transform="rotate(-0.5 310 201)" fill="#FEF2F2"/>
+          <path d="M183 81 L216 81" marker-end="url(#m6aAr)"/>
+          <path d="M373 81 L406 81" marker-end="url(#m6aAr)"/>
+          <path d="M563 81 L596 81" marker-end="url(#m6aAr)"/>
+          <path d="M675 116 L675 166" marker-end="url(#m6aAr)"/>
+          <path d="M597 201 L564 201" marker-end="url(#m6aAr)"/>
+          <path d="M198 201 L231 201" marker-end="url(#m6aAr)"/>
+          <path d="M250 116 L150 166" stroke-dasharray="6 5" marker-end="url(#m6aAr)"/>
+        </g>
+
+        <text class="m6aL" x="44" y="76">Start trigger</text>
+        <text class="m6aG" x="44" y="94">schedule, 18:00 UTC</text>
+        <text class="m6aL" x="234" y="76">Job: bronze-orders</text>
+        <text class="m6aS" x="234" y="94">extract, bookmark on</text>
+        <text class="m6aL" x="424" y="76">Conditional trigger</text>
+        <text class="m6aG" x="424" y="94">if SUCCEEDED</text>
+        <text class="m6aL" x="614" y="76">Job: silver-orders</text>
+        <text class="m6aS" x="614" y="94">types, rules, dedupe</text>
+        <text class="m6aL" x="614" y="196">Conditional trigger</text>
+        <text class="m6aG" x="614" y="214">if SUCCEEDED</text>
+        <text class="m6aL" x="424" y="196">Job: gold-daily</text>
+        <text class="m6aS" x="424" y="214">aggregate, publish</text>
+        <text class="m6aL" x="44" y="196">Conditional trigger</text>
+        <text class="m6aG" x="44" y="214">any job FAILED, TIMEOUT</text>
+        <text class="m6aL" x="249" y="196">Job: notify-oncall</text>
+        <text class="m6aS" x="249" y="214">names job and run id</text>
+        <text class="m6aR" x="232" y="150">on failure</text>
+
+        <text class="m6aN" x="30" y="276">A workflow is a start trigger plus conditional triggers: each job starts only when the one before reports a state.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the schedule starts only the first job; every later job is started by the state of the one before it</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>The four trigger types<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Type (API value)</th><th>Fires when</th><th>Ironbark Freight use (constructed)</th></tr>
+          <tr><td>Scheduled (<code>SCHEDULED</code>)</td><td>A cron expression matches. Times are in UTC and the finest schedule the guide allows is every 5 minutes</td><td>Start the nightly workflow after the Redshift export lands</td></tr>
+          <tr><td>Conditional (<code>CONDITIONAL</code>)</td><td>Watched jobs or crawlers reach a listed state. For jobs the states a trigger can listen for are SUCCEEDED, STOPPED, FAILED and TIMEOUT</td><td>Start Silver when Bronze succeeds; start the notifier when any job fails</td></tr>
+          <tr><td>On-demand (<code>ON_DEMAND</code>)</td><td>You activate it</td><td>A backfill after a fix, run by a person</td></tr>
+          <tr><td>Event (<code>EVENT</code>)</td><td>An EventBridge event, or a batch of them, arrives. Batch size is 1 to 100 events and the batch window is at most 900 seconds</td><td>Start when the export's manifest object is created in Raw, instead of at a fixed time</td></tr>
+        </table>
+        <p>A conditional trigger can require any or all of its conditions; in the API the field is <code>Logical</code> with the values <code>ANY</code> and <code>AND</code>. One rule from the guide catches people: a dependent job starts only if the job before it was itself started by a trigger. Run Bronze by hand from the console and the Silver trigger does not fire.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Cron in UTC, read slowly<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>A Glue schedule has six fields: minutes, hours, day of month, month, day of week, year. You cannot give both day fields a value; one of them takes a question mark. And the clock is UTC. A team eight hours ahead of UTC that wants 02:00 local time writes 18:00 the previous day.</p>
+        <div class="prompt-box good"><span class="label">★ Three schedules (the first two are examples from the AWS guide)</span>cron(15 12 * * ? *)        every day at 12:15 UTC
+cron(0 18 ? * MON-FRI *)   18:00 UTC, Monday to Friday
+cron(0 18 * * ? *)         Ironbark: 18:00 UTC = 02:00 next day, eight hours ahead</div>
+        <p>Daylight saving is the usual casualty: UTC does not shift, so a job pinned to "02:00 local" in a region that changes its clocks moves by an hour twice a year unless someone edits the expression.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Creating the triggers from the command line<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>You are not running these. Read them for the shape: a name, a type, a schedule or a predicate, and the action. The workflow name ties the triggers into one graph.</p>
+        <div class="prompt-box good"><span class="label">★ Illustrative commands (constructed; not run against AWS)</span>aws glue create-workflow --name ironbark-nightly
+
+aws glue create-trigger --name start-nightly --workflow-name ironbark-nightly \
+  --type SCHEDULED --schedule "cron(0 18 * * ? *)" \
+  --actions JobName=bronze-orders --start-on-creation
+
+aws glue create-trigger --name bronze-ok --workflow-name ironbark-nightly \
+  --type CONDITIONAL --start-on-creation \
+  --predicate '{"Logical":"ANY","Conditions":[
+     {"LogicalOperator":"EQUALS","JobName":"bronze-orders","State":"SUCCEEDED"}]}' \
+  --actions JobName=silver-orders</div>
+        <p>The guide advises keeping the total number of jobs, crawlers and triggers in one workflow to 100 or fewer. In a team, these definitions live in code rather than in typed commands: see <a href="https://phoebefu6.github.io/learn-terraform-with-phoebe/">Learn Terraform</a>. Deploying them through a pipeline is a later course in this series.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>The guide's own example is a fan-in.</strong> The AWS Glue Developer Guide illustrates conditional triggers with two jobs running in parallel: one trigger starts a third job when both succeed, and another starts a fourth job if either one fails. That second trigger is the pattern in the figure's bottom row, and it is the one teams forget to build.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers what fails at 3am and who finds out</span>
+      <h2>Loud failures and quiet ones</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A job run ends in a state. The Glue API lists ten: STARTING, RUNNING, STOPPING, STOPPED, SUCCEEDED, FAILED, TIMEOUT, ERROR, WAITING and EXPIRED. When a run ends as SUCCEEDED, FAILED, TIMEOUT or STOPPED, Glue emits an EventBridge event with the detail type "Glue Job State Change", and a rule can route it to a person. That handles the loud failures. The quiet ones end in SUCCEEDED.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 294" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Two lanes. Loud failure: a run ends FAILED after its retries, an EventBridge event with detail type Glue Job State Change is emitted, a rule matches FAILED or TIMEOUT, and an SNS topic tells the on-call person within minutes. Quiet failure: a run ends SUCCEEDED having read zero new files, the same event type carries state SUCCEEDED so the rule ignores it, Gold is not updated and still shows yesterday's numbers, and it is found at 9am by someone reading the dashboard.">
+        <defs>
+          <filter id="m6bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="29" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m6bAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m6bH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m6bS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m6bG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m6bA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m6bR { font: 800 12px Inter, sans-serif; fill: #991B1B; }
+          .m6bN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m6bA" x="30" y="28">TWO WAYS A NIGHT GOES WRONG</text>
+
+        <g filter="url(#m6bSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="200" y="46" width="139" height="78" rx="10" transform="rotate(0.5 269 85)" fill="#FAF1EC"/>
+          <rect x="367" y="46" width="139" height="78" rx="10" transform="rotate(-0.5 436 85)" fill="#FAF1EC"/>
+          <rect x="534" y="46" width="139" height="78" rx="10" transform="rotate(0.4 603 85)" fill="#FAF1EC"/>
+          <rect x="701" y="46" width="139" height="78" rx="10" transform="rotate(-0.5 770 85)" fill="#E8B84A"/>
+          <rect x="200" y="156" width="139" height="78" rx="10" transform="rotate(-0.5 269 195)" fill="#FAF1EC"/>
+          <rect x="367" y="156" width="139" height="78" rx="10" transform="rotate(0.5 436 195)" fill="#FAF1EC"/>
+          <rect x="534" y="156" width="139" height="78" rx="10" transform="rotate(-0.4 603 195)" fill="#FAF1EC"/>
+          <rect x="701" y="156" width="139" height="78" rx="10" transform="rotate(0.5 770 195)" fill="#FEF2F2"/>
+          <path d="M342 85 L363 85" marker-end="url(#m6bAr)"/>
+          <path d="M509 85 L530 85" marker-end="url(#m6bAr)"/>
+          <path d="M676 85 L697 85" marker-end="url(#m6bAr)"/>
+          <path d="M342 195 L363 195" marker-end="url(#m6bAr)"/>
+          <path d="M509 195 L530 195" marker-end="url(#m6bAr)"/>
+          <path d="M676 195 L697 195" marker-end="url(#m6bAr)"/>
+        </g>
+
+        <text class="m6bH" x="30" y="76">Loud failure</text>
+        <text class="m6bS" x="30" y="94">the state says so</text>
+        <text class="m6bH" x="212" y="70">Run: FAILED</text>
+        <text class="m6bS" x="212" y="90">after its retries</text>
+        <text class="m6bH" x="379" y="70">EventBridge event</text>
+        <text class="m6bS" x="379" y="90">Glue Job State</text>
+        <text class="m6bS" x="379" y="106">Change</text>
+        <text class="m6bH" x="546" y="70">Rule matches</text>
+        <text class="m6bS" x="546" y="90">FAILED or TIMEOUT</text>
+        <text class="m6bH" x="713" y="70">SNS topic</text>
+        <text class="m6bG" x="713" y="90">on-call is told</text>
+        <text class="m6bG" x="713" y="106">within minutes</text>
+
+        <text class="m6bH" x="30" y="186">Quiet failure</text>
+        <text class="m6bS" x="30" y="204">the state says fine</text>
+        <text class="m6bH" x="212" y="180">Run: SUCCEEDED</text>
+        <text class="m6bS" x="212" y="200">read 0 new files</text>
+        <text class="m6bH" x="379" y="180">Same event type</text>
+        <text class="m6bS" x="379" y="200">state SUCCEEDED:</text>
+        <text class="m6bS" x="379" y="216">the rule ignores it</text>
+        <text class="m6bH" x="546" y="180">Gold not updated</text>
+        <text class="m6bS" x="546" y="200">yesterday's numbers</text>
+        <text class="m6bS" x="546" y="216">still showing</text>
+        <text class="m6bR" x="713" y="180">Found at 9am</text>
+        <text class="m6bG" x="713" y="200">by someone reading</text>
+        <text class="m6bG" x="713" y="216">the dashboard</text>
+
+        <text class="m6bN" x="30" y="272">A job state says the script finished, not that the rows are right. A data check makes a quiet failure loud.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - alerting on FAILED covers half the problem; the other half succeeds every night and is wrong</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>The loud ones: states, retries, timeouts<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Setting</th><th>What the AWS guide says (read 2026-11-29)</th><th>Why it matters at 3am</th></tr>
+          <tr><td>Number of retries</td><td>0 to 10 in the console. A run that hits its timeout is not restarted</td><td>A retry on a job with no bookmark loads the same files again (session 3)</td></tr>
+          <tr><td>Job timeout</td><td>Maximum 7 days. If left blank, 2,880 minutes on Glue 4.0 and earlier, 480 minutes on Glue 5.0 and later</td><td>Jobs are billed for run time, so a stuck job bills until the timeout; set one that fits the job</td></tr>
+          <tr><td>Maximum concurrency</td><td>Default 1. The guide warns that bookmarks do not support concurrent runs</td><td>A schedule that fires while last night's run is still going should fail, not overlap</td></tr>
+          <tr><td>State change events</td><td>Emitted for SUCCEEDED, FAILED, TIMEOUT and STOPPED, with source <code>aws.glue</code></td><td>The hook for telling a person: the guide's own examples are a Lambda function on success and an SNS topic on failure</td></tr>
+        </table>
+        <div class="prompt-box good"><span class="label">★ An EventBridge rule pattern for the loud failures (illustrative)</span>{
+  "source": ["aws.glue"],
+  "detail-type": ["Glue Job State Change"],
+  "detail": { "state": ["FAILED", "TIMEOUT"] }
+}</div>
+        <p>The guide's page that explains each run state was not readable on 2026-11-29, so the difference between FAILED and ERROR is left undefined here rather than guessed. Alert on both.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>The quiet ones: a green run with wrong rows<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Four quiet failures, each ending in SUCCEEDED:</p>
+        <ol>
+          <li><strong>Nothing arrived.</strong> The export was late, the bookmark found no new files, the job read zero rows and finished in a minute.</li>
+          <li><strong>Everything arrived twice.</strong> Someone reset the bookmark or reran with it disabled. The job reprocessed files it had already loaded.</li>
+          <li><strong>The rows arrived late.</strong> Last month's orders landed today, and the Gold job only rebuilds today's partition.</li>
+          <li><strong>The source changed.</strong> A column moved, and a date column now holds text.</li>
+        </ol>
+        <p>No job state distinguishes these from a good night. Only a check on the data does: a row count against the manifest, a rule at the gate, a comparison with yesterday. That is what the gates in sessions 3 to 5 were for, and it is what the bench below measures.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Who finds out: write it down<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <div class="prompt-box good"><span class="label">★ Ironbark Freight's failure plan (constructed)</span>WHAT HAPPENED                        HOW WE KNOW                          WHO IS TOLD        BY WHEN
+a job ends FAILED or TIMEOUT         EventBridge rule on state change     data on-call       within 5 min
+Bronze rows differ from manifest     row-count check in the extract job   data on-call       before Silver starts
+quarantine above 1% of a batch       data quality result at gate 2        source team owner  same morning
+Gold partition older than 06:00      freshness check on the contract      table owner        06:05
+(thresholds are Ironbark's choices, not AWS defaults)</div>
+        <p>For the plain-language habits behind this table, see <a href="https://phoebefu6.github.io/learn-data-pipelines-with-phoebe/courses/05-when-pipelines-break.html">Learn Data Pipelines, session 5</a>. Log groups, metrics and alarms in Amazon CloudWatch belong to the AWS Foundation course that follows in this series.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>AWS documents the double load in its troubleshooting pages.</strong> The Glue troubleshooting guide describes a script that never calls <code>job.commit()</code>: the job reprocesses the files it has already handled along with the new ones, and creates redundancy in the target. Nothing in that sentence mentions an error. The run succeeds. The bench's break button reproduces exactly this night.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers how the layer-promotion bench works</span>
+      <h2>Every row accounted for</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">The bench is a small lake in your browser. Its rows are real: 4,008 orders from the public Olist e-commerce dataset, standing in for Ironbark Freight's orders. On top of them sits a small, labelled set of injected faults, so that every gate has something to catch. A JavaScript engine does what the three Glue jobs do, and after each run it must be able to say where every landed row went: promoted, held with a rule's name, collapsed by the key, or left behind.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 284" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The bench at rung 5. 4,232 rows landed in Raw. Bronze holds 4,232 rows, loaded once. At the second gate 24 rows are held by the type check, 8 rows are held by the completeness rule and 200 rows are collapsed by the dedupe key. Silver holds 4,000 rows, one per order. Gold holds 4,000 orders across 22 months.">
+        <defs>
+          <filter id="m6cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="31" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m6cAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m6cH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m6cV { font: 800 20px Inter, sans-serif; fill: #5C3626; }
+          .m6cL { font: 700 12px Inter, sans-serif; fill: #2B1D17; }
+          .m6cS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m6cG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m6cA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m6cN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m6cA" x="30" y="28">RUNG 5 ON THE BENCH: WHERE 4,232 LANDED ROWS WENT (COMPUTED)</text>
+
+        <g filter="url(#m6cSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="46" width="170" height="88" rx="12" transform="rotate(-0.5 115 90)" fill="#FAF1EC"/>
+          <rect x="250" y="46" width="170" height="88" rx="12" transform="rotate(0.4 335 90)" fill="#FAF1EC"/>
+          <rect x="470" y="46" width="170" height="88" rx="12" transform="rotate(-0.4 555 90)" fill="#FAF1EC"/>
+          <rect x="690" y="46" width="170" height="88" rx="12" transform="rotate(0.5 775 90)" fill="#FAF1EC"/>
+          <path d="M204 90 L246 90" marker-end="url(#m6cAr)"/>
+          <path d="M424 90 L466 90" marker-end="url(#m6cAr)"/>
+          <path d="M644 90 L686 90" marker-end="url(#m6cAr)"/>
+          <path d="M445 94 L445 168"/>
+          <path d="M445 150 L260 168"/>
+          <path d="M445 150 L630 168"/>
+          <rect x="140" y="172" width="190" height="52" rx="10" transform="rotate(0.5 235 198)" fill="#E8B84A"/>
+          <rect x="350" y="172" width="190" height="52" rx="10" transform="rotate(-0.5 445 198)" fill="#E8B84A"/>
+          <rect x="560" y="172" width="190" height="52" rx="10" transform="rotate(0.4 655 198)" fill="#FFFFFF"/>
+        </g>
+
+        <text class="m6cH" x="46" y="68">Raw</text>
+        <text class="m6cV" x="46" y="96">4,232</text>
+        <text class="m6cS" x="46" y="116">rows landed</text>
+        <text class="m6cH" x="266" y="68">Bronze</text>
+        <text class="m6cV" x="266" y="96">4,232</text>
+        <text class="m6cS" x="266" y="116">rows, loaded once</text>
+        <text class="m6cH" x="486" y="68">Silver</text>
+        <text class="m6cV" x="486" y="96">4,000</text>
+        <text class="m6cS" x="486" y="116">one row per order</text>
+        <text class="m6cH" x="706" y="68">Gold</text>
+        <text class="m6cV" x="706" y="96">4,000</text>
+        <text class="m6cS" x="706" y="116">orders, in 22 months</text>
+
+        <text class="m6cL" x="154" y="194">24 held · type check</text>
+        <text class="m6cG" x="154" y="212">junk lines, injected</text>
+        <text class="m6cL" x="364" y="194">8 held · completeness</text>
+        <text class="m6cG" x="364" y="212">delivered, no delivery date</text>
+        <text class="m6cL" x="574" y="194">200 collapsed · key</text>
+        <text class="m6cS" x="574" y="212">duplicates, older versions</text>
+
+        <text class="m6cN" x="30" y="262">4,232 rows landed, 232 held or collapsed at gate 2, each with a reason, and 4,000 reach Gold. None vanished.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - at the top rung every landed row has an address: 4,000 in Gold and 232 named at the second gate</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>What is real, what is constructed<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Part of the bench</th><th>Status</th></tr>
+          <tr><td>4,008 orders: status, purchase date, delivery date, estimated date, item lines, item value, customer state</td><td><strong>Real rows</strong> from the Brazilian E-Commerce Public Dataset by Olist (Kaggle, CC BY-NC-SA 4.0): a seeded draw of 4,000 from 99,441, plus all 8 delivered orders that carry no delivery date. Dates are rounded to the day; order ids are renumbered</td></tr>
+          <tr><td>Real defects kept as found</td><td>8 delivered orders with no delivery date, 33 orders with no item lines, 122 orders not delivered</td></tr>
+          <tr><td>Landing batches</td><td><strong>Constructed.</strong> Olist records no arrival time, so each row is given a monthly batch</td></tr>
+          <tr><td>Injected faults, labelled on the widget</td><td><strong>Constructed:</strong> 80 duplicate rows, 120 earlier "shipped" versions of orders, 210 late landings, 24 junk lines (repeated headers, test rows, shifted columns)</td></tr>
+          <tr><td>Every count and Gold number</td><td><strong>Computed</strong> in your browser; a Python twin produces the same numbers</td></tr>
+          <tr><td>The jobs</td><td>JavaScript that does what the Glue jobs do. Nothing calls AWS</td></tr>
+        </table>
+        <p>Because the 8 incomplete orders are all of them from the full data, that defect is far more frequent on the bench (8 in 4,008) than in the full dataset (8 in 99,441). The bench shows how the gate behaves, not how often the defect occurs.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>The reference, and two counters<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The reference is the answer a perfect pipeline would publish: every sampled order once, in its final state, without the 8 delivered orders that no layer can vouch for. It says 4,000 orders placed, 3,878 delivered, 270 late, a late rate of 7.0%.</p>
+        <p>The bench scores each run with two counters. The easy one is the total: orders placed in Gold against 4,000. The hard one is how many of the 22 months equal the reference exactly, on orders placed, delivered, late and item value at once. A total can be right by accident, when an over-count and an under-count cancel. A month-by-month match cannot.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>How the bench checks itself<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The engine carries a self-test with four properties: at every gate, rows in equals rows held plus rows collapsed plus rows promoted; the top rung equals the reference in every month; a rerun without bookmarks exactly doubles a Gold that has no key; and the over-strict rule lowers orders placed. A deliberately planted fault, one held row that goes uncounted, must make the first property fail, and it does. A check that cannot fail measures nothing.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>Glue's own score counts rules, not rows.</strong> AWS Glue Data Quality reports a data quality score defined as the percentage of rules that pass. Three rules with one failing scores about 67%, whether the failing rule caught one row or a million. That is why the bench prints rows held per rule beside the Gold numbers: the score tells you a rule failed, the counts tell you what it cost.</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Climb the promotion ladder</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">Five rungs, each adding one check, then a trap and a break button. At each rung, read three things before pressing the next: the headline, the gate table, and how many months equal the reference. Fill in the scorecard as you go. (Constructed Ironbark Freight example on real public rows; the injected faults are labelled on the widget.)</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 368" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bar chart of months of Gold equal to the reference, out of 22, by rung. No checks: 2 months, orders placed 22 too many. Plus type check: 2 months, orders placed 2 too few. Plus dedupe key: 3 months, 82 too few. Plus late rows: 18 months, 8 too many. Plus completeness: 22 of 22 months, orders placed exact. Trap, over-strict rule: 0 months, 122 too few.">
+        <defs>
+          <filter id="m6dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="43" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+        </defs>
+        <style>
+          .m6dL { font: 600 12px Inter, sans-serif; fill: #2B1D17; }
+          .m6dV { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m6dR { font: 800 12px Inter, sans-serif; fill: #991B1B; }
+          .m6dA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m6dN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m6dA" x="30" y="28">MONTHS OF GOLD EQUAL TO THE REFERENCE, OUT OF 22 (COMPUTED ON THE BENCH)</text>
+
+        <g filter="url(#m6dSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M260 44 L260 322"/>
+          <rect x="260" y="54" width="44" height="30" rx="5" fill="#E3C9BC"/>
+          <rect x="260" y="100" width="44" height="30" rx="5" fill="#E3C9BC"/>
+          <rect x="260" y="146" width="65" height="30" rx="5" fill="#E3C9BC"/>
+          <rect x="260" y="192" width="393" height="30" rx="5" fill="#E3C9BC"/>
+          <rect x="260" y="238" width="480" height="30" rx="5" fill="#E8B84A"/>
+          <rect x="260" y="284" width="6" height="30" rx="2" fill="#FEF2F2"/>
+        </g>
+
+        <text class="m6dL" x="246" y="74" text-anchor="end">1 · No checks</text>
+        <text class="m6dL" x="246" y="120" text-anchor="end">2 · + type check</text>
+        <text class="m6dL" x="246" y="166" text-anchor="end">3 · + dedupe key</text>
+        <text class="m6dL" x="246" y="212" text-anchor="end">4 · + late rows</text>
+        <text class="m6dL" x="246" y="258" text-anchor="end">5 · + completeness</text>
+        <text class="m6dL" x="246" y="304" text-anchor="end">Trap · over-strict rule</text>
+
+        <text class="m6dV" x="316" y="74">2 of 22 · orders placed +22</text>
+        <text class="m6dV" x="316" y="120">2 of 22 · orders placed -2</text>
+        <text class="m6dV" x="337" y="166">3 of 22 · orders placed -82</text>
+        <text class="m6dV" x="665" y="212">18 of 22 · placed +8</text>
+        <text class="m6dV" x="274" y="258">22 of 22 · orders placed exactly 4,000</text>
+        <text class="m6dR" x="278" y="304">0 of 22 · orders placed -122</text>
+
+        <text class="m6dN" x="30" y="346">At rung 2 the total is off by only 2 while 20 months are wrong: an over-count and an under-count cancel.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the total looks nearly right three rungs before the months do; judge a pipeline by the harder counter</figcaption>
+    </figure>
+
+    <div class="mdl-bench" data-mode="full" data-rung="none"></div>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Start at "1 · No checks".</strong> The headline reads 4,022 orders placed against a reference of 4,000, and 2 of 22 months equal the reference. Open "Gold by month" and find the row with no month: 24 junk lines became orders. In the gate table, 210 rows were left behind at the last gate. Gold has a number in every cell and nothing marks which are wrong.</p>
+        <div class="prompt-box good"><span class="label">★ Step 1 · the rung, as the bench prints it</span>1 · No checks      4,022 orders placed (+22)     months equal: 2 of 22
+delivered: 3,763 (-115)   late rate: 6.5% (reference 7.0%)   rows in a partition with no month: 24
+Raw to Bronze 4,232   Bronze to Silver 4,232   left behind at Gold: 210</div>
+      </div>
+      <div class="step">
+        <p><strong>Press "2 · + type check".</strong> 24 rows are held and the no-month partition disappears. Orders placed now reads 3,998, only 2 short. It looks almost fixed. It is not: still 2 of 22 months. The duplicates push the count up, the missing late rows pull it down, and the two nearly cancel.</p>
+      </div>
+      <div class="step">
+        <p><strong>Press "3 · + dedupe key".</strong> 200 rows collapse and Silver holds 4,008. Orders placed falls to 3,918, which is 82 short: a better pipeline with a worse-looking total, because removing the duplicates exposed the undercount they were hiding. 3 of 22 months.</p>
+      </div>
+      <div class="step">
+        <p><strong>Press "4 · + late rows".</strong> Nothing is left behind. Orders placed reads 4,008 and 18 of 22 months match. Delivered is 3,886, which is 8 too many, and the late rate is 6.9% against 7.0%. Eight delivered orders have no delivery date, so they can never be late.</p>
+      </div>
+      <div class="step">
+        <p><strong>Press "5 · + completeness".</strong> 8 rows are held with the rule that held them; open the quarantine list and check their origin says "real row". 22 of 22 months. Every difference in the scorecard is 0.</p>
+        <div class="prompt-box good"><span class="label">★ Step 5 · Ironbark Freight's promotion scorecard (computed on the bench)</span>RUNG                 ORDERS PLACED   VS REFERENCE   DELIVERED   LATE RATE   MONTHS EXACT
+1 No checks              4,022           +22          3,763       6.5%        2 of 22
+2 + type check           3,998            -2          3,755       6.5%        2 of 22
+3 + dedupe key           3,918           -82          3,677       6.5%        3 of 22
+4 + late rows            4,008            +8          3,886       6.9%       18 of 22
+5 + completeness         4,000             0          3,878       7.0%       22 of 22</div>
+      </div>
+      <div class="step">
+        <p><strong>Press the dashed "Trap · over-strict rule".</strong> The rule holds every row with an empty delivery date or no item lines: 244 rows. Delivered stays at 3,878 and the late rate stays at 7.0%, so the dashboard most people look at is untouched. Orders placed drops to 3,878, which is 122 short, and 0 of 22 months match. Every order that had not been delivered yet was removed for being incomplete, when it was only unfinished.</p>
+      </div>
+      <div class="step">
+        <p><strong>Press the dashed "Break · rerun Bronze, bookmarks off", first on rung 1, then on rung 5.</strong> Bronze holds 8,464 rows for 4,232 landed. On rung 1 Gold doubles to 8,044 orders placed and the widget names the cause. On rung 5 the dedupe key collapses 4,400 rows and Gold does not move. Two different protections: a bookmark stops the second load, a key survives it. Press the break button again to switch it off.</p>
+        <div class="prompt-box good"><span class="label">★ Step 7 · the trap and the break against rung 5</span>RUN                          BRONZE   HELD   COLLAPSED   ORDERS PLACED   MONTHS EXACT
+5 + completeness              4,232     32       200         4,000         22 of 22
+Trap: over-strict rule        4,232    276        78         3,878          0 of 22
+Break on rung 1               8,464      0         0         8,044          0 of 22
+Break on rung 5               8,464     64     4,400         4,000         22 of 22</div>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>Read the direction of the error.</strong> Each missing check pushed Gold a particular way: junk and duplicates up, late rows down, incomplete rows sideways into the wrong rate. When a real number is off, the direction tells you which gate to open first.</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>After the last session</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>Draw your nightly workflow.</strong> One start trigger, the jobs in order, the conditional trigger between each pair, and the failure branch. Mark the time in UTC and in your own time zone.</li>
+      <li><strong>Write your failure plan.</strong> Four rows as in Part 2: what happened, how you know, who is told, by when. At least two rows must be quiet failures.</li>
+      <li><strong>Pick your hard counter.</strong> For one table you own, name the total everyone watches and a second, harder check that an over-count and an under-count could not both pass.</li>
+      <li><strong>Find your over-strict rule.</strong> Look for one filter in a pipeline you know that removes rows for being unfinished. Count what it removes.</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 6 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="2">
+      <p class="qtext">1 · Ironbark wants its workflow to start at 02:00 local time, eight hours ahead of UTC. Which Glue schedule does that?</p>
+      <button class="qopt" type="button">A · <code>cron(0 2 * * ? *)</code></button>
+      <button class="qopt" type="button">B · <code>cron(0 10 * * ? *)</code></button>
+      <button class="qopt" type="button">C · <code>cron(0 18 * * ? *)</code></button>
+      <button class="qopt" type="button">D · <code>cron(0 2 * * *)</code> with a time zone setting</button>
+      <p class="qwhy">Glue schedules are written in UTC with six fields. 02:00 at eight hours ahead is 18:00 UTC on the previous day.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="0">
+      <p class="qtext">2 · On the bench, rung 2 shows orders placed only 2 short of the reference, yet 2 of 22 months match. What is going on?</p>
+      <button class="qopt" type="button">A · Duplicates over-count and left-behind late rows under-count; the errors nearly cancel in the total and show up month by month</button>
+      <button class="qopt" type="button">B · The reference is wrong</button>
+      <button class="qopt" type="button">C · The type check removed too many rows</button>
+      <button class="qopt" type="button">D · Two rows are missing and the months counter is broken</button>
+      <p class="qwhy">A total can be right by accident. Rung 3 proves it: removing the duplicates makes the total worse (82 short) because the undercount is no longer hidden.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">3 · The Bronze job is rerun with bookmarks disabled and every run ends SUCCEEDED. Which statement matches the bench?</p>
+      <button class="qopt" type="button">A · Nothing changes anywhere, because the job succeeded</button>
+      <button class="qopt" type="button">B · An EventBridge rule on FAILED will catch it</button>
+      <button class="qopt" type="button">C · Gold always doubles</button>
+      <button class="qopt" type="button">D · Bronze doubles; Gold doubles only where no dedupe key stands between them, and no job state reports either</button>
+      <p class="qwhy">It is a quiet failure. A key in Silver absorbs the second copy, at the cost of loading and scanning it; without a key every count is exactly twice too large.</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS Glue Developer Guide: triggers, schedules, workflows</span><span class="note">Trigger types and API values, watched states, cron format in UTC with 5-minute precision, event batching, the 100-object advice; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS Glue Developer Guide: job properties, job runs API, EventBridge automation, troubleshooting</span><span class="note">Run states, retries, timeout defaults by version, concurrency and bookmarks, "Glue Job State Change" events, the missing job.commit() case; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">Meaning of each run state; run history retention</span><span class="note">The per-state page was not readable and the API page gives two retention figures; neither is stated here</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">The layer-promotion bench</span><span class="note">Computed in the browser from 4,008 real Olist orders (CC BY-NC-SA 4.0); landing batches, 224 added rows and 210 late landings are constructed and labelled; a Python twin matches every number</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">CLI commands, the EventBridge pattern, the failure plan</span><span class="note">Illustrative and constructed; not run against an AWS account. Thresholds are Ironbark's, not AWS defaults</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; Olist rows stand in for its orders</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 6 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>Four triggers</b><span>Scheduled (cron, UTC), conditional (a watched state), on-demand (you), event (EventBridge starts a workflow).</span></div>
+      <div class="cheat-item"><b>Workflow</b><span>One start trigger, then conditional triggers. A job run by hand does not fire the next trigger.</span></div>
+      <div class="cheat-item"><b>Loud failure</b><span>FAILED or TIMEOUT emits "Glue Job State Change". Route it to a person.</span></div>
+      <div class="cheat-item"><b>Quiet failure</b><span>SUCCEEDED with zero rows, double rows, late rows or shifted columns. Only a data check sees it.</span></div>
+      <div class="cheat-item"><b>Two counters</b><span>The total everyone watches, and a harder one that errors cannot cancel in. Trust the harder one.</span></div>
+      <div class="cheat-item"><b>The trap</b><span>"Every column filled" removes unfinished rows as if they were bad. Clean-looking Gold, 122 orders short.</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Where next</span>
+    <p>You can now say what each layer of a lake promises and prove it with a check. The lake still needs someone to decide who may read which layer: Lake Formation and Athena governance is next in this series, followed by cross-account sharing from Redshift, deploys through GitLab and Scalr, the AWS Foundation underneath (VPC, IAM roles, ECR, CloudWatch), a data app and an agent-ready platform. Until those arrive, <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b4-athena-pay-per-byte.html">Learn AWS, deep dive 4</a> covers what a query on Gold costs.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 6 of 6 · learn-medallion-lake-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="05-gold-tables-people-query.html">← Prev: Gold: tables people query</a> &nbsp;·&nbsp; <a href="../index.html">Course home</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/mdl-sample.js?v=1"></script>
+<script src="../assets/mdl-live.js?v=1"></script>
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>

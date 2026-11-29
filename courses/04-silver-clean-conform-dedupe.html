@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 4 of 6. Silver promises one typed row per business key: casting text into types, the dedupe key and which copy wins, late rows and restated orders, AWS Glue Data Quality rules written in DQDL, and a quarantine instead of a silent drop.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Silver: clean, conform, dedupe - learn medallion lake aws with phoebe">
+<meta property="og:description" content="Session 4 of 6. Cast the types, keep one row per key, handle late rows, write five DQDL rules and route what fails to a quarantine with the rule's name.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/courses/04-silver-clean-conform-dedupe.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Silver: clean, conform, dedupe - learn medallion lake aws with phoebe">
+<meta name="twitter:description" content="Session 4 of 6. For each row: which layer has it earned, and what check proves it?">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 4 · Silver: clean, conform, dedupe - learn medallion lake aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-medallion-lake-aws-with-phoebe</a> / Session 4 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Medallion Lake on AWS with Phoebe · Session 4 of 6</div>
+    <h1>Silver: clean, conform, <span class="accent">dedupe</span></h1>
+    <p class="sub">Bronze kept everything, which was its job. It holds the same order three times, dates stored as text and a handful of lines that are not orders at all. Silver is the strict gate: one typed row per business key, every rule passed, and every row that failed set aside with the name of the rule that held it. Tonight we cast, pick a key, deal with rows that arrive late, and write the rules in the language AWS Glue uses for them.</p>
+    <div class="chip-row">
+      <span class="chip level">🟠 Stretch</span>
+      <span class="chip audience">Builders who have read a Glue job script in session 3</span>
+      <span class="chip audience">No AWS account needed: the bench runs in this page</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · Keys, late rows, rules</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: five DQDL rules</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">The question is the same as in every session: for each row, which layer has it earned, and what check proves it? Tonight the layer is Silver, and the checks finally have teeth. We stay with the Constructed Ironbark Freight example: a regional parcel carrier whose orders table was landed in Raw (session 2) and loaded into Bronze as Parquet, every row kept (session 3). The company, its schema and its ruleset are invented. The AWS behaviour is read from the AWS documentation on 2026-11-29, and the counts in the build-along are computed on real public order rows standing in for Ironbark's. You do not need an AWS account: every rule and script is a walkthrough you read here, and every block is labelled constructed or illustrative.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> Five data quality rules for Ironbark Freight's orders table written in DQDL, a quarantine layout that says where a held row goes and under which rule's name, and the count of rows each rule holds on real order rows.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers casting, conforming and the dedupe key</span>
+      <h2>Cast the types, then keep one row per key</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">Bronze has every landed row, including the same order three times and dates stored as text. Silver promises one typed row per business key. Two decisions carry that promise. The first is what happens to a value that will not convert to its type. The second is which column identifies "the same order", and which of several copies is the one to keep.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 292" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Three landed rows for order ORD-00042 in Bronze: a shipped row landed with the March batch, a delivered row landed with the April batch, and an exact duplicate of the delivered row. All three pass through a step that groups by order_id and keeps the latest landing. One Silver row comes out, with status delivered. Two rows were collapsed and counted, not lost.">
+        <defs>
+          <filter id="m4aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="52" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m4aAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m4aH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m4aL { font: 600 12px Inter, sans-serif; fill: #2B1D17; }
+          .m4aS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m4aG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m4aA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m4aN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m4aA" x="30" y="28">THREE LANDED ROWS IN BRONZE, ONE ROW IN SILVER (CONSTRUCTED)</text>
+
+        <g filter="url(#m4aSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="50" width="270" height="56" rx="10" transform="rotate(-0.5 165 78)" fill="#FAF1EC"/>
+          <rect x="30" y="118" width="270" height="56" rx="10" transform="rotate(0.4 165 146)" fill="#FAF1EC"/>
+          <rect x="30" y="186" width="270" height="56" rx="10" transform="rotate(-0.4 165 214)" fill="#FAF1EC"/>
+          <path d="M306 78 L344 126" marker-end="url(#m4aAr)"/>
+          <path d="M306 146 L344 148" marker-end="url(#m4aAr)"/>
+          <path d="M306 214 L344 170" marker-end="url(#m4aAr)"/>
+          <rect x="350" y="106" width="220" height="84" rx="10" transform="rotate(0.4 460 148)" fill="#FFFFFF"/>
+          <path d="M576 148 L614 148" marker-end="url(#m4aAr)"/>
+          <rect x="620" y="112" width="230" height="72" rx="10" transform="rotate(-0.5 735 148)" fill="#E8B84A"/>
+        </g>
+
+        <text class="m4aL" x="46" y="74">ORD-00042 · shipped</text>
+        <text class="m4aS" x="46" y="92">landed with the March batch</text>
+        <text class="m4aL" x="46" y="142">ORD-00042 · delivered</text>
+        <text class="m4aS" x="46" y="160">landed with the April batch</text>
+        <text class="m4aL" x="46" y="210">ORD-00042 · delivered</text>
+        <text class="m4aS" x="46" y="228">exact duplicate, April batch</text>
+
+        <text class="m4aH" x="366" y="134">group by order_id</text>
+        <text class="m4aL" x="366" y="154">latest landing wins</text>
+        <text class="m4aS" x="366" y="174">2 rows collapsed, counted</text>
+
+        <text class="m4aL" x="636" y="142">ORD-00042 · delivered</text>
+        <text class="m4aG" x="636" y="162">one Silver row per order_id</text>
+
+        <text class="m4aN" x="30" y="270">The 2 collapsed rows are counted, not lost: Bronze still holds all three landed rows.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the key decides what "the same order" means, the tie-break decides which copy survives, and the job reports how many it collapsed</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>Casting: where text becomes a type<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>A CSV export has no types. Every value in it is text, and Bronze carried the text across unchanged. Silver is where <code>2026-11-03</code> becomes a date you can subtract from another date, and <code>184.50</code> becomes a number you can add up.</p>
+        <p>The decision that matters is what happens to a value that will not convert: a purchase date of <code>N/A</code>, an amount of <code>see invoice</code>. The quiet failure is to let the cast produce an empty cell and carry on. The row then looks like an order with a missing date, and nobody can tell it apart from an order that truly has none. The Silver habit is the opposite: a value that cannot be cast is <em>held</em>, with the original text still attached, so the source team can see exactly what was sent.</p>
+        <table class="clean">
+          <tr><th>Bronze column (text)</th><th>Silver type</th><th>If the cast is not possible</th></tr>
+          <tr><td><code>order_purchase_date</code></td><td>Date</td><td>Hold the row under the type rule, text kept</td></tr>
+          <tr><td><code>delivered_date</code></td><td>Date</td><td>Empty is allowed for an order still on the road; text that is not a date is held</td></tr>
+          <tr><td><code>item_value</code></td><td>Number</td><td>Hold the row under the type rule, text kept</td></tr>
+        </table>
+        <p>AWS Glue Data Quality has a rule for this, <code>ColumnDataType</code>. As read in its rule page on 2026-11-29, it checks whether the string values in a column can be cast in Apache Spark to the type you name, and the supported types are Boolean, Date, Timestamp, Integer, Double, Float and Long. One property changes how you use it: the rule reference lists <code>ColumnDataType</code> as a dataset-level rule. It tells you whether the column as a whole passes. It does not hand back the individual rows that failed. Part 3 shows why that matters for a quarantine.</p>
+        <p>Casting also has to come before some of the other checks. The <code>IsComplete</code> rule page notes that in CSV data a blank in a string column is an empty string and does not fail a completeness check, while a blank in an integer column is a null and does. A delivery date left as text can be empty and still count as "complete".</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>The dedupe key, and which copy wins<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The <strong>business key</strong> is the column the business itself uses to say "this order". For Ironbark's orders table it is <code>order_id</code>. Two rows with the same key are the same order, however different the rest of the row looks.</p>
+        <p>Rows share a key for two different reasons, and Silver treats them the same way while counting them separately.</p>
+        <table class="clean">
+          <tr><th>Why two rows share a key</th><th>What it looks like</th><th>What Silver does</th></tr>
+          <tr><td>An exact duplicate</td><td>Every column equal: a file loaded twice, or an export that repeated a row</td><td>Keeps one</td></tr>
+          <tr><td>An earlier version</td><td>Same <code>order_id</code>, status "shipped" in March, "delivered" in April</td><td>Keeps the latest landing</td></tr>
+        </table>
+        <p><strong>Latest landing wins.</strong> When copies disagree, the one that arrived most recently is the source's newest statement about that order. This is why Bronze recorded <code>ingest_date</code> and <code>source_file</code> on every row in session 3: without a landing time there is nothing to break the tie with.</p>
+        <p><strong>Count what was collapsed.</strong> A dedupe step that prints nothing is indistinguishable from a step that deleted the wrong rows. The job writes one number every run: rows in, rows kept, rows collapsed. A jump in that number is often the first sign that the Bronze job reloaded a file.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Conform: one name, one unit, one code list<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Conforming means that one idea has one spelling in Silver, whichever source it came from. Three constructed Ironbark examples:</p>
+        <table class="clean">
+          <tr><th>What arrives in Bronze (constructed)</th><th>What Silver holds</th><th>The decision written down</th></tr>
+          <tr><td>Status as <code>Delivered</code>, <code>DELIVERED</code> and <code>delivered </code> with a trailing space</td><td><code>delivered</code></td><td>Lower case, trimmed, and only values on the published status list</td></tr>
+          <tr><td>Depot as <code>SYD-01</code> from the warehouse and <code>SYD1</code> from the carrier feed</td><td><code>SYD-01</code></td><td>One code list, owned by operations, with a mapping table for the other spellings</td></tr>
+          <tr><td>Amount in dollars from one source, in cents from another</td><td>Dollars, two decimals</td><td>One unit, named in the column description</td></tr>
+        </table>
+        <p>Do the conforming before the rules run. A rule that says "status must be on the list" should hold a status nobody has heard of, not a known status in capitals. A value that cannot be mapped is a rule failure, and it goes to quarantine like any other.</p>
+        <p>The tool-free version of this cleaning step is in <a href="https://phoebefu6.github.io/learn-data-pipelines-with-phoebe/courses/03-the-cleanup-room.html">Learn Data Pipelines, session 3</a>.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>On the session 6 bench the key collapses 200 rows.</strong> The bench runs real public order rows through the gates, with labelled injected faults. Of the 4,232 landed rows, 24 are held by the type check, which leaves 4,208 passing rows. The dedupe key on the order id then collapses 200 of them: 80 injected duplicates and 120 earlier "shipped" versions of orders that were later restated. Silver holds 4,008 rows, one per order. All 200 are counted in the gate's own line, and all 200 are still in Bronze.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers event time, landing time and late-arriving rows</span>
+      <h2>Late rows and restated orders</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">Every row has two dates. One says when the thing happened in the business: the order was purchased on 28 March. The other says when the row reached the lake: it landed with the April batch. Most rows land in the month they belong to. The ones that do not are where a monthly table goes quietly short, because a job that only rebuilds the newest month never goes back for them.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 316" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Two lanes, each starting from the same April batch, which holds April orders plus one row purchased on 28 March. Lane 1: the job rebuilds only the newest partition. April is rebuilt, March is not, the late row is left behind and March stays short. Lane 2: the job rebuilds every partition the batch touches. April is rebuilt, March is rebuilt too, and the late row arrives.">
+        <defs>
+          <filter id="m4bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="64" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m4bAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m4bH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m4bL { font: 600 12px Inter, sans-serif; fill: #2B1D17; }
+          .m4bS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m4bG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m4bA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m4bR { font: 800 11px Inter, sans-serif; fill: #991B1B; }
+          .m4bN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m4bA" x="30" y="28">LANE 1 · REBUILDS ONLY THE NEWEST PARTITION</text>
+        <text class="m4bA" x="460" y="28">LANE 2 · REBUILDS EVERY PARTITION TOUCHED</text>
+
+        <g filter="url(#m4bSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="46" width="390" height="58" rx="10" transform="rotate(-0.3 225 75)" fill="#FAF1EC"/>
+          <rect x="30" y="152" width="185" height="76" rx="10" transform="rotate(0.5 122 190)" fill="#FEF2F2" stroke="#FCA5A5"/>
+          <rect x="235" y="152" width="185" height="76" rx="10" transform="rotate(-0.4 327 190)" fill="#FFFFFF"/>
+          <path d="M327 110 L327 146" marker-end="url(#m4bAr)"/>
+
+          <rect x="460" y="46" width="390" height="58" rx="10" transform="rotate(0.3 655 75)" fill="#FAF1EC"/>
+          <rect x="460" y="152" width="185" height="76" rx="10" transform="rotate(-0.5 552 190)" fill="#E8B84A"/>
+          <rect x="665" y="152" width="185" height="76" rx="10" transform="rotate(0.4 757 190)" fill="#FFFFFF"/>
+          <path d="M552 110 L552 146" marker-end="url(#m4bAr)"/>
+          <path d="M757 110 L757 146" marker-end="url(#m4bAr)"/>
+        </g>
+
+        <text class="m4bH" x="46" y="70">The April batch lands</text>
+        <text class="m4bS" x="46" y="88">April orders + 1 row purchased on 28 March</text>
+        <text class="m4bH" x="46" y="178">March partition</text>
+        <text class="m4bR" x="46" y="198">not rebuilt</text>
+        <text class="m4bR" x="46" y="214">late row left behind</text>
+        <text class="m4bH" x="251" y="178">April partition</text>
+        <text class="m4bS" x="251" y="198">rebuilt from Silver</text>
+
+        <text class="m4bH" x="476" y="70">The April batch lands</text>
+        <text class="m4bS" x="476" y="88">April orders + 1 row purchased on 28 March</text>
+        <text class="m4bH" x="476" y="178">March partition</text>
+        <text class="m4bG" x="476" y="198">rebuilt from Silver:</text>
+        <text class="m4bG" x="476" y="214">the late row arrives</text>
+        <text class="m4bH" x="681" y="178">April partition</text>
+        <text class="m4bS" x="681" y="198">rebuilt from Silver</text>
+
+        <text class="m4bR" x="30" y="254">March stays one order short</text>
+        <text class="m4bA" x="460" y="254">MARCH AND APRIL BOTH COMPLETE</text>
+
+        <text class="m4bN" x="30" y="290">The batch is the same in both lanes. Only the list of partitions the job rewrites is different.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - a late row is not a bad row; it is lost only when the job never reopens the month it belongs to</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Two clocks: when it happened, when it landed<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Clock</th><th>Ironbark column (constructed)</th><th>What it answers</th><th>Which layer leans on it</th></tr>
+          <tr><td><strong>Event time</strong></td><td><code>order_purchase_date</code></td><td>Which business month does this order belong to?</td><td>Silver and Gold: reports are by business month</td></tr>
+          <tr><td><strong>Landing time</strong></td><td><code>ingest_date</code></td><td>Which batch brought this row, and which copy is newest?</td><td>Bronze: partitions are by load date; Silver uses it as the tie-break</td></tr>
+        </table>
+        <p>A <strong>late row</strong> is a row whose event time is in a month that an earlier batch already covered. A <strong>restated order</strong> is a special case: the order landed once as "shipped", and a newer version lands later as "delivered". The newer version is late by definition, because its purchase date has not moved.</p>
+        <p>Neither is an error. Carriers confirm deliveries days afterwards, source systems back-fill, and an order placed at 23:58 on the last day of the month is exported the next morning. A lake that treats lateness as a fault will hold good rows; a lake that ignores it will publish short months.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Rebuild what the batch touched<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The fix is a habit, not a feature. Before the job writes anything, it asks the new batch one question: which business months do your rows belong to?</p>
+        <ol>
+          <li><strong>List the distinct business months in the batch.</strong> A batch that landed in April and contains one March order touches two months.</li>
+          <li><strong>Rebuild each of those partitions from Silver.</strong> Not "add the new rows to March": recompute March from every Silver row whose purchase date is in March. A rebuild cannot double-count, and running it twice gives the same table.</li>
+          <li><strong>Leave every other partition alone.</strong> Months the batch did not touch are not rewritten, so the work stays in proportion to the batch.</li>
+        </ol>
+        <p>The dedupe key from Part 1 does the rest for restated orders. When the "delivered" version lands, the key collapses the older "shipped" row in Silver, and the rebuild of that month picks up the new status. Session 5 turns the rebuilt months into Gold partitions and discusses what a reader sees while a partition is being rewritten.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>How long to wait<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>When is a month finished? There is no settled answer, and experienced teams land on different sides for good reasons.</p>
+        <p><strong>Publish early, restate later.</strong> The month is published as soon as its first batch is in, and it is rebuilt each time a late row arrives. Readers get fresh numbers and have to accept that last month's figure can still move. This suits operational dashboards, where a nearly complete number today is worth more than a final one next week.</p>
+        <p><strong>Hold until the month has settled.</strong> The month is published only after a waiting period, chosen from how late rows have arrived in the past. Readers get a number that will not change, and they get it later. This suits finance and anything that is signed off.</p>
+        <p>Some teams do both: a provisional table and a closed one, each labelled. Whatever you choose, write the choice next to the table, because "the March number changed" is only an incident when nobody was told it could. What is not a defensible position is having no rule: publishing early and never going back.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>On the bench, 210 rows land after their month closed.</strong> With the type check and the dedupe key switched on but late rows ignored, those 210 rows are left behind. Gold shows 3,918 orders placed against a reference of 4,000, which is 82 short, and only 3 of the 22 months are correct. Switch late-row handling on and 0 rows are left behind: 18 of 22 months match the reference. The last four months need the completeness rule from the build-along. The landing batches are constructed; the order rows are real.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers AWS Glue Data Quality, DQDL and quarantine</span>
+      <h2>Rules in DQDL, and a quarantine</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A check that lives in someone's head is not a gate. <strong>AWS Glue Data Quality</strong> is the Glue feature that evaluates rules on a dataset; its overview says it is built on the open-source Deequ framework. <strong>DQDL</strong>, the Data Quality Definition Language, is the language the rules are written in. Inside a Glue job, a transform called <code>EvaluateDataQuality</code> takes the rows and a ruleset and returns two things: a verdict for each rule, and the rows themselves with the verdict written on every one.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 284" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bronze rows flow into the EvaluateDataQuality transform together with a ruleset. The transform has two outputs. rowLevelOutcomes holds every row plus four columns, one of them named DataQualityEvaluationResult. ruleOutcomes holds one line per rule saying pass or fail. From rowLevelOutcomes, rows marked Passed go to Silver and rows marked Failed go to a quarantine prefix beside Silver, with the rule name.">
+        <defs>
+          <filter id="m4cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="76" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="m4cHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#986852" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="m4cAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m4cH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m4cL { font: 600 12px Inter, sans-serif; fill: #2B1D17; }
+          .m4cC { font: 700 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m4cS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m4cG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m4cA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m4cN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m4cA" x="30" y="28">ONE TRANSFORM, TWO OUTPUTS, TWO EXITS FOR A ROW</text>
+
+        <g filter="url(#m4cSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="94" width="130" height="74" rx="10" transform="rotate(-0.6 95 131)" fill="url(#m4cHc)"/>
+          <path d="M166 131 L194 131" marker-end="url(#m4cAr)"/>
+          <rect x="200" y="84" width="200" height="94" rx="10" transform="rotate(0.4 300 131)" fill="#FAF1EC"/>
+          <path d="M406 112 L444 96" marker-end="url(#m4cAr)"/>
+          <path d="M406 150 L444 198" marker-end="url(#m4cAr)"/>
+          <rect x="450" y="50" width="210" height="84" rx="10" transform="rotate(-0.4 555 92)" fill="#FFFFFF"/>
+          <rect x="450" y="170" width="210" height="64" rx="10" transform="rotate(0.4 555 202)" fill="#FFFFFF"/>
+          <path d="M666 78 L694 68" marker-end="url(#m4cAr)"/>
+          <path d="M666 112 L694 132" marker-end="url(#m4cAr)"/>
+          <rect x="700" y="40" width="150" height="52" rx="10" transform="rotate(0.5 775 66)" fill="#FAF1EC"/>
+          <rect x="700" y="106" width="150" height="68" rx="10" transform="rotate(-0.5 775 140)" fill="#E8B84A"/>
+        </g>
+
+        <rect x="38" y="104" width="114" height="54" rx="6" fill="#FFFFFF"/>
+        <text class="m4cH" x="46" y="126">Bronze rows</text>
+        <text class="m4cS" x="46" y="144">every landed row</text>
+
+        <text class="m4cH" x="214" y="112">EvaluateDataQuality</text>
+        <text class="m4cS" x="214" y="132">a transform inside the job</text>
+        <text class="m4cL" x="214" y="156">+ a DQDL ruleset</text>
+
+        <text class="m4cC" x="464" y="76">rowLevelOutcomes</text>
+        <text class="m4cS" x="464" y="96">every row + four columns</text>
+        <text class="m4cS" x="464" y="114">DataQualityEvaluationResult</text>
+
+        <text class="m4cC" x="464" y="196">ruleOutcomes</text>
+        <text class="m4cS" x="464" y="216">one line per rule: pass, fail</text>
+
+        <text class="m4cH" x="714" y="62">Silver</text>
+        <text class="m4cS" x="714" y="80">rows marked Passed</text>
+
+        <text class="m4cC" x="714" y="128">silver/_quarantine</text>
+        <text class="m4cG" x="714" y="146">rows marked Failed,</text>
+        <text class="m4cG" x="714" y="162">with the rule name</text>
+
+        <text class="m4cS" x="700" y="198">feeds the score and</text>
+        <text class="m4cS" x="700" y="214">the action on failure</text>
+
+        <text class="m4cN" x="30" y="262">A row marked Failed is not deleted. It is written beside Silver with the names of the rules it failed.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the rule verdicts tell you whether the batch is healthy; the row verdicts tell you which rows to hold</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>DQDL on one screen<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>A DQDL document is a ruleset. As read in the DQDL reference on 2026-11-29: the list must be called <code>Rules</code>, with a capital R; it sits in square brackets; the rules are separated by commas; and the whole document is case sensitive, rule type names included.</p>
+        <p>Each rule reads left to right in the same order: the <strong>rule type</strong>, then the <strong>column</strong> in double quotes if the rule needs one, then an <strong>expression</strong> if the rule does not already answer yes or no. <code>IsComplete</code> and <code>IsUnique</code> answer yes or no by themselves. A rule such as <code>RowCount</code> returns a number, so it needs a comparison after it.</p>
+        <div class="prompt-box good"><span class="label">A three-rule ruleset in documented DQDL syntax (constructed, not run against AWS)</span>Rules = [
+    IsComplete "order_id",
+    ColumnValues "order_status" in ["delivered", "shipped", "canceled"],
+    RowCount &gt; 0
+]
+
+# rule type      column            expression
+# IsComplete     "order_id"        (none needed: it is already yes or no)
+# ColumnValues   "order_status"    in [ ... ]
+# RowCount       (whole dataset)   &gt; 0</div>
+        <p>Comments start with <code>#</code>. The documented expressions include the comparison signs, <code>between</code>, <code>in</code>, <code>matches</code> for a pattern, and their negatives. One behaviour to know before you rely on <code>ColumnValues</code>: its rule page says that a row with a null in the column fails the rule, apart from the "not equal" and "not in" forms.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Row-level rules and dataset-level rules<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Some rules can point at the rows that broke them. Others can only say that the dataset as a whole passed or did not. A quarantine can be built only from the first kind.</p>
+        <table class="clean">
+          <tr><th>Rule type</th><th>What it asks</th><th>Result</th></tr>
+          <tr><td><code>IsComplete</code></td><td>Is this column filled on every row?</td><td>Row-level</td></tr>
+          <tr><td><code>IsUnique</code></td><td>Does every value in this column occur exactly once?</td><td>Row-level</td></tr>
+          <tr><td><code>IsPrimaryKey</code></td><td>Is the column both unique and filled?</td><td>Row-level</td></tr>
+          <tr><td><code>ColumnValues</code></td><td>Does each value satisfy the expression?</td><td>Row-level (the reference table attaches a condition about a row-level threshold; read the rule page before relying on it)</td></tr>
+          <tr><td><code>DataFreshness</code></td><td>Is the date in this column recent enough? The time unit, hours or days, must be stated</td><td>Row-level</td></tr>
+          <tr><td><code>ReferentialIntegrity</code></td><td>Do these values exist in a reference dataset?</td><td>Row-level</td></tr>
+          <tr><td><code>RowCount</code></td><td>How many rows are there?</td><td>Dataset-level</td></tr>
+          <tr><td><code>ColumnCount</code></td><td>How many columns are there?</td><td>Dataset-level</td></tr>
+          <tr><td><code>ColumnExists</code></td><td>Is this column present?</td><td>Dataset-level</td></tr>
+          <tr><td><code>ColumnDataType</code></td><td>Can the strings in this column be cast to the named type?</td><td>Dataset-level</td></tr>
+        </table>
+        <p>Source: the DQDL rule type reference and the individual rule pages, read 2026-11-29. On a row, a dataset-level rule cannot be listed as passed or failed, so it lands in a third list: skipped. The tutorial for the transform says such rules "cannot identify error records", and the list it gives includes <code>RowCount</code>, <code>ColumnCount</code> and <code>ColumnExists</code>.</p>
+        <p>Two consequences for Ironbark. First, a type rule written with <code>ColumnDataType</code> reports that the purchase date column has bad values; to hold the individual rows, the job itself has to compare each text value with its cast result and route the ones that did not convert. Second, row-level results exist in one place only. Glue Data Quality can be used from an ETL job or from the Glue Data Catalog, and the overview's comparison table marks identifying the failed records as supported for ETL jobs and not supported for the Data Catalog. The catalog itself is covered in <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b3-the-glue-catalog.html">Learn AWS, deep dive 3</a>.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Quarantine instead of a silent drop<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>When the transform is asked to output the original data with the data quality columns added, the <code>rowLevelOutcomes</code> output carries every input row plus four new columns (AWS Glue Developer Guide, the tutorial on evaluating data quality for ETL jobs, read 2026-11-29):</p>
+        <table class="clean">
+          <tr><th>Column</th><th>Type</th><th>What it holds</th></tr>
+          <tr><td><code>DataQualityRulesPass</code></td><td>Array of strings</td><td>The rules this row passed</td></tr>
+          <tr><td><code>DataQualityRulesFail</code></td><td>Array of strings</td><td>The rules this row failed</td></tr>
+          <tr><td><code>DataQualityRulesSkip</code></td><td>Array of strings</td><td>The rules that were skipped for this row, such as dataset-level rules</td></tr>
+          <tr><td><code>DataQualityEvaluationResult</code></td><td>Text</td><td><code>Passed</code> or <code>Failed</code> for the row</td></tr>
+        </table>
+        <p><strong>The routing.</strong> Rows whose result is <code>Passed</code> are written to Silver. Rows whose result is <code>Failed</code> are written to a prefix beside Silver, with <code>DataQualityRulesFail</code> kept so every held row names the rule that held it. Nothing is deleted. AWS's own overview describes the purpose in the same terms: finding the exact records that pulled the score down so that they can be quarantined and fixed.</p>
+        <p><strong>The job-level action.</strong> Separately from the rows, the transform has a setting for what the job does when the ruleset as a whole fails. The tutorial lists three options:</p>
+        <table class="clean">
+          <tr><th>On ruleset failure</th><th>What happens</th></tr>
+          <tr><td><code>None</code></td><td>The default. The job continues</td></tr>
+          <tr><td><code>Fail job after loading data to target</code></td><td>The tutorial's own wording for this option is "The job fails and no data is saved." Read that sentence against the option's name before you choose it</td></tr>
+          <tr><td><code>Fail job without loading to target data</code></td><td>The job fails before the load</td></tr>
+        </table>
+        <p>The two verdicts are independent. The tutorial points out that the overall result can be a fail while an individual record passes. For Ironbark: route rows by the row verdict, and keep the job-level action for rules that mean the whole batch is suspect, such as an empty file.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>The score counts rules, not rows<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p><strong>The data quality score</strong> is defined in the overview as the percentage of data quality rules that pass when a ruleset is evaluated. It is a share of rules. Two of three rules passing is a score of about 0.67, whether the failing rule was broken by one row or by a million. A score of 100% with five rules says five rules passed; it says nothing about rows that no rule looked at. Read the score as "are my rules green", and read the quarantine count for "how many rows were held".</p>
+        <p><strong><code>with threshold</code></strong> lets a rule pass when a stated share of values satisfies it. The reference says it works only with <code>ColumnValues</code>, <code>ColumnDataType</code> and <code>CustomSQL</code>. The documented form is, for example, <code>ColumnDataType "colA" = "Timestamp" with threshold &gt; 0.9</code>.</p>
+        <p><strong>Composite rules</strong> join rules with <code>and</code> or <code>or</code>, and each joined rule must sit in its own parentheses: <code>(IsComplete "id") and (IsUnique "id")</code>. By default a composite is evaluated column-wide: each side is evaluated over the whole column first and the operator is applied to the two results. For the row-by-row behaviour a SQL user expects, the reference documents an option, <code>"compositeRuleEvaluation.method":"ROW"</code>, with a list of rule types that do not support it.</p>
+        <p><strong>One thing left open.</strong> Dynamic rules compare a run with earlier runs, for example <code>RowCount &gt; avg(last(5))</code>. The DQDL reference says they are supported only in Glue ETL; the overview's comparison table marks them as supported in the Data Catalog as well. The two AWS pages disagreed when read on 2026-11-29, so neither is stated here as settled.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>The limits, read at source.</strong> The AWS Glue Data Quality overview (read 2026-11-29) states two limits that shape a real ruleset. Rules cannot evaluate nested or list-type data, so a column holding an array of item lines has to be flattened or counted before a rule can look at it. And a ruleset holds up to 2,000 rules. Ironbark's five are a starting point, with a long way to grow.</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Write five DQDL rules for the orders table</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">This is the Constructed Ironbark Freight example at its strictest gate. You will read the Bronze columns, write five rules, meet the one rule that looks careful and quietly removes real orders, watch each rule's count on a bench, and write down where held rows go. The bench rows are real public Olist orders standing in for Ironbark's, with labelled injected faults; the ruleset and the script are constructed and were not run against AWS.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 358" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Six cards. Rule 1, IsComplete on order_id, catches a row with no order id, row-level. Rule 2, ColumnValues on order_status, catches a status that is not on the list, row-level. Rule 3, ColumnDataType on the purchase date, catches text that is not a date and holds 24 junk lines on the bench. Rule 4, IsComplete on delivered_date where the status is delivered, holds 8 real rows on the bench. Rule 5, RowCount greater than zero, catches an empty batch and is dataset-level. A sixth card in red: the over-strict form of rule 4, every column filled and at least one item line, holds 244 rows and removes 122 real orders. Below, a note that the dedupe key in the job, which is not a DQDL rule, collapses 200 rows.">
+        <defs>
+          <filter id="m4dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="88" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+        </defs>
+        <style>
+          .m4dH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m4dL { font: 700 12px Inter, sans-serif; fill: #2B1D17; }
+          .m4dS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m4dG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m4dA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m4dR { font: 800 11px Inter, sans-serif; fill: #991B1B; }
+          .m4dN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m4dA" x="30" y="28">FIVE RULES, THE ROWS EACH ONE CATCHES, AND ONE RULE WRITTEN TOO WIDE</text>
+
+        <g filter="url(#m4dSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="48" width="260" height="96" rx="10" transform="rotate(-0.4 160 96)" fill="#FAF1EC"/>
+          <rect x="310" y="48" width="260" height="96" rx="10" transform="rotate(0.4 440 96)" fill="#FAF1EC"/>
+          <rect x="590" y="48" width="260" height="96" rx="10" transform="rotate(-0.3 720 96)" fill="#FAF1EC"/>
+          <rect x="30" y="160" width="260" height="96" rx="10" transform="rotate(0.4 160 208)" fill="#E8B84A"/>
+          <rect x="310" y="160" width="260" height="96" rx="10" transform="rotate(-0.4 440 208)" fill="#FAF1EC"/>
+          <rect x="590" y="160" width="260" height="96" rx="10" transform="rotate(0.3 720 208)" fill="#FEF2F2" stroke="#FCA5A5"/>
+          <rect x="30" y="272" width="820" height="40" rx="10" transform="rotate(-0.1 440 292)" fill="#FFFFFF"/>
+        </g>
+
+        <text class="m4dH" x="46" y="74">1 · IsComplete order_id</text>
+        <text class="m4dS" x="46" y="94">catches a row with no order id</text>
+        <text class="m4dS" x="46" y="112">row-level</text>
+        <text class="m4dS" x="46" y="130">no count on the bench</text>
+
+        <text class="m4dH" x="326" y="74">2 · ColumnValues order_status</text>
+        <text class="m4dS" x="326" y="94">catches a status not on the list</text>
+        <text class="m4dS" x="326" y="112">row-level</text>
+        <text class="m4dS" x="326" y="130">no count on the bench</text>
+
+        <text class="m4dH" x="606" y="74">3 · ColumnDataType purchase date</text>
+        <text class="m4dS" x="606" y="94">catches text that is not a date</text>
+        <text class="m4dS" x="606" y="112">dataset-level in DQDL</text>
+        <text class="m4dL" x="606" y="130">bench: holds 24 junk lines</text>
+
+        <text class="m4dH" x="46" y="186">4 · IsComplete delivered_date</text>
+        <text class="m4dG" x="46" y="206">where order_status = 'delivered'</text>
+        <text class="m4dG" x="46" y="224">row-level</text>
+        <text class="m4dL" x="46" y="242">bench: holds 8 real rows</text>
+
+        <text class="m4dH" x="326" y="186">5 · RowCount &gt; 0</text>
+        <text class="m4dS" x="326" y="206">catches an empty batch</text>
+        <text class="m4dS" x="326" y="224">dataset-level: names no rows</text>
+        <text class="m4dS" x="326" y="242">no count on the bench</text>
+
+        <text class="m4dR" x="606" y="186">Rule 4, over-strict form</text>
+        <text class="m4dS" x="606" y="206">every column filled, 1+ item line</text>
+        <text class="m4dR" x="606" y="224">bench: holds 244 rows</text>
+        <text class="m4dR" x="606" y="242">removes 122 real orders</text>
+
+        <text class="m4dL" x="46" y="297">Not a DQDL rule: the dedupe key in the job collapses 200 rows on the bench.</text>
+
+        <text class="m4dN" x="30" y="336">Rule 4 holds 8 broken rows. Its over-strict form also holds every unfinished order.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - a rule is judged by the rows it holds: the right rule holds 8 broken rows, its over-strict form holds 244</figcaption>
+    </figure>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Read the Bronze columns.</strong> Before writing a rule, read what Bronze actually holds. Every business column is still text, because the source was CSV, and the last two columns were added by the extract job in session 3. For each column, ask what would have to be true for a row to count as one good order.</p>
+        <div class="prompt-box good"><span class="label">★ Step 1 · bronze.orders, the columns as landed (constructed schema)</span>COLUMN                    BRONZE TYPE   WHAT IT IS
+order_id                  string        the business key
+order_status              string        delivered, shipped, canceled, ...
+order_purchase_date       string        when the order was placed (event time)
+delivered_date            string        empty until the parcel is delivered
+estimated_delivery_date   string        the promise made to the customer
+item_lines                string        number of item lines on the order
+item_value                string        total value of the items
+customer_state            string        where the parcel is going
+source_file               string        added by the Bronze job: the Raw file
+ingest_date               string        added by the Bronze job: landing time</div>
+      </div>
+      <div class="step">
+        <p><strong>Write the five rules.</strong> One rule per promise. Rules 1, 2 and 4 are row-level: they can name the rows that fail. Rules 3 and 5 are dataset-level: they give a verdict on the batch and name no rows. The condition on rule 4 uses a <code>where</code> clause, and the DQDL reference attaches its own remark to that feature: "Where Clause is only supported in AWS Glue 4.0." Check that note against the Glue version of your job before depending on it.</p>
+        <div class="prompt-box good"><span class="label">★ Step 2 · constructed ruleset, documented DQDL syntax, not run against AWS</span>Rules = [
+    # 1 every row has its business key                      (row-level)
+    IsComplete "order_id",
+
+    # 2 the status is one the business knows                (row-level)
+    ColumnValues "order_status" in ["delivered","shipped","canceled","unavailable","invoiced","processing","created","approved"],
+
+    # 3 the purchase date text can be cast to a date        (dataset-level)
+    ColumnDataType "order_purchase_date" = "Date",
+
+    # 4 a delivered order carries a delivery date           (row-level)
+    IsComplete "delivered_date" where "order_status = 'delivered'",
+
+    # 5 the batch is not empty                              (dataset-level)
+    RowCount &gt; 0
+]</div>
+        <p>One detail in the reference changes how rule 4 reads in the output: rows that the <code>where</code> clause filters out, here every order that is not delivered, are labelled <code>Passed</code> in the row-level results by default. An option, <code>"rowLevelConfiguration.filteredRowLabel":"SKIPPED"</code>, labels them skipped instead. Either way they are not held, which is the point of the condition.</p>
+      </div>
+      <div class="step">
+        <p><strong>Meet the trap.</strong> Delete the <code>where</code> clause from rule 4 and it still looks like a sensible rule. It now reads "every order must have a delivery date". An order that was shipped yesterday has no delivery date, and neither does a canceled one. Those are unfinished orders, not broken rows, and the rule holds them all. The bench carries this mistake in its widest form, a rule that demands every column be filled and at least one item line. That over-strict rule holds 244 rows. Gold then shows 3,878 orders placed against a reference of 4,000, which is 122 short, and 0 of 22 months match. Delivered orders and the late rate stay exactly right, because every held order was one that had not been delivered. The dashboard looks clean.</p>
+        <div class="prompt-box good"><span class="label">★ Step 3 · one clause apart (constructed, not run against AWS)</span># holds a delivered order with no delivery date: a broken row
+IsComplete "delivered_date" where "order_status = 'delivered'"
+
+# holds every order that has not been delivered yet: real orders
+IsComplete "delivered_date"</div>
+      </div>
+      <div class="step">
+        <p><strong>Try it on real rows.</strong> The bench below opens on "2 · + type check", with 24 rows held and 4,208 rows in Silver. Press "3 · + dedupe key": 200 rows are collapsed and Silver holds 4,008. Press "5 · + completeness": 8 more rows are held, Silver holds 4,000 and 22 of 22 months match the reference. Then press the dashed "Trap · over-strict rule": 244 rows are held by the over-strict rule and Gold shows 3,878 orders placed. Under the tables, open the quarantine list and read the "Origin" column. It shows the first few held rows and says where each came from: the 24 junk lines were injected for teaching, and the 8 rows held by the completeness rule are real rows from the public data.</p>
+        <div class="mdl-bench" data-mode="full" data-rung="type"></div>
+      </div>
+      <div class="step">
+        <p><strong>Write the quarantine layout and the routing.</strong> A held row needs an address. Ironbark puts quarantine beside the layer that refused the row, one prefix per rule and per landing date, so "what did the completeness rule hold last Tuesday" is a path, not a query. You are not running this script; read it for the two filters in the middle. A row can fail more than one rule, so the layout has to say which rule's prefix it goes under: Ironbark files it under the first rule in the failed list and keeps the full list as a column.</p>
+        <div class="prompt-box good"><span class="label">★ Step 5 · quarantine layout (constructed) and routing: pattern as reported in AWS's notebook docs; illustrative, not run against AWS</span>s3://ironbark-silver-apsoutheast1-111122223333-dev/
+    silver/orders/purchase_month=&lt;month&gt;/                              rows marked Passed
+    silver/_quarantine/orders/rule=&lt;rule name&gt;/ingest_date=&lt;date&gt;/     rows marked Failed
+
+# inside the Glue job, after the casts and the conforming
+outcomes = EvaluateDataQuality().process_rows(
+    frame=bronze_orders,
+    ruleset=ORDERS_RULESET,            # the five rules from step 2
+    publishing_options={ ... },        # options omitted here
+    additional_options={ ... },
+)
+
+rows = SelectFromCollection.apply(
+    dfc=outcomes,
+    key="rowLevelOutcomes",
+    transformation_ctx="rowLevelOutcomes",
+).toDF()
+
+passed = rows.filter(rows.DataQualityEvaluationResult == "Passed")
+failed = rows.filter(rows.DataQualityEvaluationResult == "Failed")
+
+# passed -&gt; dedupe on order_id, latest ingest_date wins -&gt; silver/orders/
+# failed -&gt; silver/_quarantine/orders/, with DataQualityRulesFail kept as a column
+# print three numbers every run: rows in, rows held per rule, rows collapsed</div>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>Unfinished is not the same as bad.</strong> A rule that removes unfinished rows as if they were bad is the most common way a clean-looking table undercounts. Before a rule ships, read twenty of the rows it would hold. If they are rows the business would recognise as real, the rule is missing a condition.</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>Before session 5</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>Write five rules for a table you own.</strong> Use the DQDL shape: rule type, column, expression. Mark each one row-level or dataset-level, and say what the dataset-level ones leave you unable to do.</li>
+      <li><strong>Find one filter that may be over-strict.</strong> Look for a "not null" or "must be filled" condition in a query or job you rely on. Count the rows it removes and read some of them. Are they broken, or unfinished?</li>
+      <li><strong>Decide your dedupe key and which copy wins.</strong> Name the business key, name the column that breaks a tie, and write down where the count of collapsed rows will be printed.</li>
+      <li><strong>Decide who reads the quarantine, and how often.</strong> A quarantine nobody opens is a silent drop with extra storage. Write one name and one frequency.</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 4 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="2">
+      <p class="qtext">1 · Ironbark wants every held row to name the rule that held it. Which of these four rules cannot point at individual failing rows?</p>
+      <button class="qopt" type="button">A · IsComplete "order_id"</button>
+      <button class="qopt" type="button">B · IsUnique "order_id"</button>
+      <button class="qopt" type="button">C · RowCount &gt; 0</button>
+      <button class="qopt" type="button">D · IsComplete "delivered_date" where "order_status = 'delivered'"</button>
+      <p class="qwhy">RowCount is a dataset-level rule: it gives one verdict for the whole batch and appears in a row's skipped list. The other three give row-level results, so a failed row carries the rule's name.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="0">
+      <p class="qtext">2 · A ruleset of five rules reports a data quality score of 80%. What does that number measure?</p>
+      <button class="qopt" type="button">A · Four of the five rules passed; it says nothing about how many rows broke the fifth</button>
+      <button class="qopt" type="button">B · 80% of the rows passed every rule</button>
+      <button class="qopt" type="button">C · 20% of the rows were sent to quarantine</button>
+      <button class="qopt" type="button">D · 80% of the columns have the right type</button>
+      <p class="qwhy">The score is the percentage of rules that pass, not the percentage of rows. For rows, read the row-level outcomes and count what was held under each rule.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">3 · On the bench, the over-strict rule leaves Gold 122 orders short while delivered orders and the late rate stay exactly right. Why?</p>
+      <button class="qopt" type="button">A · The rule only holds injected junk lines, which were never orders</button>
+      <button class="qopt" type="button">B · The dedupe key hides the missing orders</button>
+      <button class="qopt" type="button">C · Late rows were left behind in their old partitions</button>
+      <button class="qopt" type="button">D · The orders it holds are ones not yet delivered, so they were never in the delivered count or the late rate; only orders placed drops</button>
+      <p class="qwhy">The late rate is late deliveries over delivered orders, and the rule removes orders that are not delivered. The measures people watch stay right, so nothing prompts anyone to look at orders placed.</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS Glue Developer Guide: AWS Glue Data Quality overview</span><span class="note">Built on Deequ, ETL jobs versus the Data Catalog, identifying failed records, the score as a share of rules, limits on nested data and rules per ruleset; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS Glue Developer Guide: DQDL reference and rule type pages</span><span class="note">Ruleset shape, case sensitivity, expressions, where clause and its Glue 4.0 note, with threshold, composite rules, row-level versus dataset-level per rule; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS Glue Developer Guide: evaluating data quality for ETL jobs (tutorial)</span><span class="note">rowLevelOutcomes and ruleOutcomes, the four row-level columns, the skipped list, the three actions on ruleset failure; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">PySpark routing snippet</span><span class="note">The SelectFromCollection pattern is reported from a search result for AWS's notebook docs page; the page itself was not opened, so the script here is illustrative. Dynamic rules in the Data Catalog: two AWS pages disagree, left open</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">How long to wait for late rows</span><span class="note">A trade-off between freshness and completeness with no settled answer; both positions are taught and neither is recommended</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">The bench numbers</span><span class="note">Computed in the page on real rows from the Brazilian E-Commerce Public Dataset by Olist (CC BY-NC-SA 4.0), with labelled injected faults: duplicates, earlier versions, late landings and junk lines</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; its schema, ruleset, bucket, quarantine layout and script are invented for teaching, and no block on this page was run against AWS</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 4 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>Cast</b><span>Text becomes a type in Silver. A value that will not convert is held with its original text, never turned into an empty cell.</span></div>
+      <div class="cheat-item"><b>Dedupe key</b><span>One row per business key. Latest landing wins. Print rows in, rows kept, rows collapsed on every run.</span></div>
+      <div class="cheat-item"><b>Late rows</b><span>Event time says which month; landing time says which batch. Rebuild every month the batch touched, not only the newest.</span></div>
+      <div class="cheat-item"><b>DQDL shape</b><span><code>Rules = [ ... ]</code>, case sensitive. Rule type, then column, then expression. Comments start with #.</span></div>
+      <div class="cheat-item"><b>Row-level vs dataset-level</b><span>IsComplete and IsUnique can name failing rows. RowCount and ColumnDataType give one verdict for the batch.</span></div>
+      <div class="cheat-item"><b>Quarantine</b><span>Rows marked Failed go beside Silver with the rule's name. Held, counted and readable; never silently dropped.</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Next session</span>
+    <p>Silver is correct, and nobody outside the data team can use it yet. Session 5 is Gold, where Silver rows become tables people query: daily and monthly aggregates, a partition key chosen by the questions people ask, and a published contract that states the schema, the freshness and the owner.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 4 of 6 · learn-medallion-lake-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="03-bronze-glue-jobs-that-extract.html">← Prev: Bronze: Glue jobs that extract</a> &nbsp;·&nbsp; <a href="05-gold-tables-people-query.html">Next: Gold: tables people query →</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/mdl-sample.js?v=1"></script>
+<script src="../assets/mdl-live.js?v=1"></script>
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>

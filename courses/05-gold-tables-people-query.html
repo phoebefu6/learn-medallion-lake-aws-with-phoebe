@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 5 of 6. Gold: aggregates people query, partitioning for Amazon Athena, small files and compaction, plain Parquet or Apache Iceberg, and the contract a Gold table publishes: schema, freshness and owner.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Gold: tables people query - learn medallion lake aws with phoebe">
+<meta property="og:description" content="Session 5 of 6. Pick a partition key on 4,000 real orders and watch the rows a query has to open fall from 4,000 to 266, or stay at 4,000.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/courses/05-gold-tables-people-query.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Gold: tables people query - learn medallion lake aws with phoebe">
+<meta name="twitter:description" content="Session 5 of 6. A Gold table is a promise with an owner: schema, freshness, and a partition key chosen for the questions people ask.">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 5 · Gold: tables people query - learn medallion lake aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-medallion-lake-aws-with-phoebe</a> / Session 5 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Medallion Lake on AWS with Phoebe · Session 5 of 6</div>
+    <h1>Gold: tables people <span class="accent">query</span></h1>
+    <p class="sub">Silver is correct, but nobody wants to query four thousand order rows to learn last month's late rate. Gold is where rows become answers: aggregates shaped for the questions people actually ask, laid out so a query opens only the files it needs, and published with a contract that says what the table holds, how fresh it is and who answers for it. Tonight we build Ironbark Freight's first Gold table and choose its partition key on real rows.</p>
+    <div class="chip-row">
+      <span class="chip level">🟠 Stretch</span>
+      <span class="chip audience">Builders who have a clean Silver layer from session 4</span>
+      <span class="chip audience">No AWS account needed: the exercise runs in this page</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · Aggregates, partitions, files, contract</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: pick the partition key</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">The question is the same one as in every session: for each row, which layer has it earned, and what check proves it? In the Constructed Ironbark Freight example, Silver now holds one typed row per order, with failures held in quarantine. Gold earns its place differently from the layers before it. Its rows are not copies of anything; they are answers, and the check that proves them is a contract the table publishes and keeps. Amazon Athena, the AWS service that runs SQL directly over files in S3, is the reader we design for.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> Ironbark Freight's first Gold table, <code>gold.monthly_delivery_summary</code>: its grain, its partition key chosen on measured scans of real rows, a note on how its files are kept large, and the one-page contract it publishes.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers aggregates and the grain of a Gold table</span>
+      <h2>Answers, not rows</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A Gold table is built backwards, from a question. "How many orders were delivered each month, and how many arrived late?" fixes the grain of the table: one row per month. The aggregate job reads Silver, groups by the grain and writes a small table that answers the question in one read. The grain is the most important decision on the page, because every later choice (partition key, file size, freshness) follows from it.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Silver holds 4,000 order rows, one per order, with purchase month, status, delivered and estimated dates and item value. An aggregate job groups them by purchase month and counts delivered and late orders. Gold holds one row per month: for example a month with orders placed, delivered, late, and late rate. 4,000 rows become 22.">
+        <defs>
+          <filter id="m5aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="17" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="m5aHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#986852" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="m5aAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m5aH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m5aL { font: 600 12px Inter, sans-serif; fill: #2B1D17; }
+          .m5aS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m5aG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m5aC { font: 600 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m5aV { font: 800 20px Inter, sans-serif; fill: #5C3626; }
+          .m5aA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m5aN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m5aA" x="30" y="28">FROM SILVER ROWS TO A GOLD ANSWER (BENCH SILVER, REAL ROWS)</text>
+
+        <g filter="url(#m5aSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="48" width="290" height="190" rx="12" transform="rotate(-0.4 175 143)" fill="url(#m5aHc)"/>
+          <rect x="360" y="98" width="170" height="90" rx="12" transform="rotate(0.5 445 143)" fill="#FAF1EC"/>
+          <rect x="570" y="48" width="280" height="190" rx="12" transform="rotate(0.4 710 143)" fill="#E8B84A"/>
+          <path d="M324 143 L356 143" marker-end="url(#m5aAr)"/>
+          <path d="M534 143 L566 143" marker-end="url(#m5aAr)"/>
+        </g>
+
+        <rect x="44" y="62" width="262" height="162" rx="8" fill="#FFFFFF"/>
+        <text class="m5aH" x="56" y="84">Silver · one row per order</text>
+        <text class="m5aV" x="56" y="114">4,000</text>
+        <text class="m5aS" x="120" y="114">rows</text>
+        <text class="m5aC" x="56" y="144">order_id  purchase_month</text>
+        <text class="m5aC" x="56" y="162">status  delivered_date</text>
+        <text class="m5aC" x="56" y="180">estimated_date  value</text>
+        <text class="m5aS" x="56" y="208">what happened, row by row</text>
+
+        <text class="m5aH" x="374" y="124">Aggregate job</text>
+        <text class="m5aS" x="374" y="144">group by month,</text>
+        <text class="m5aS" x="374" y="160">count delivered, late</text>
+
+        <text class="m5aH" x="586" y="84">Gold · one row per month</text>
+        <text class="m5aV" x="586" y="114">22</text>
+        <text class="m5aG" x="620" y="114">rows</text>
+        <text class="m5aC" x="586" y="144">purchase_month  placed</text>
+        <text class="m5aC" x="586" y="162">delivered  late</text>
+        <text class="m5aC" x="586" y="180">late_rate</text>
+        <text class="m5aG" x="586" y="208">the question, already answered</text>
+
+        <text class="m5aN" x="30" y="276">The grain is fixed by the question: one row per month. Every later choice follows from it.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - Gold does not copy Silver; it answers one question per table, at the grain the question asks for</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>Pick the grain from the question<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Question people ask (constructed)</th><th>Grain</th><th>Gold table</th></tr>
+          <tr><td>How many orders did we deliver each month, and how many were late?</td><td>One row per purchase month</td><td><code>monthly_delivery_summary</code></td></tr>
+          <tr><td>Which depots run late most often?</td><td>One row per depot per month</td><td><code>late_rate_by_depot</code></td></tr>
+          <tr><td>What did yesterday look like?</td><td>One row per delivery date</td><td><code>daily_delivery_summary</code></td></tr>
+        </table>
+        <p>Three questions, three tables. A Gold table that tries to answer every question becomes a second copy of Silver with a new name. When someone needs the detail behind an answer, they go one layer down, which is what Silver is for.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Rebuild a partition, never patch a row<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Session 4 showed late rows reaching an old month. In Gold the safe pattern is the same one: the aggregate job finds every month the new Silver rows touch and recomputes those months whole, replacing their files. Patching a single number in place means reading and rewriting files anyway, because plain Parquet files on S3 cannot be edited row by row, and the S3 guide notes there is no atomic update across several objects. Recomputing a month from Silver is simpler and always gives the same answer for the same input.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Writing Gold from a Glue job<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The aggregate job is a Glue Spark job like the one in session 3. Its write step names the partition column with the <code>partitionKeys</code> option, which the Glue S3 connection page describes as the columns Glue partitions the output by. You are not running this; read it for the shape.</p>
+        <div class="prompt-box good"><span class="label">★ The write step of the Gold job (constructed, not run against AWS)</span>glueContext.write_dynamic_frame.from_options(
+    frame=monthly,
+    connection_type="s3",
+    connection_options={
+        "path": "s3://ironbark-gold-apsoutheast1-111122223333-dev/monthly_delivery_summary/",
+        "partitionKeys": ["purchase_month"]},
+    format="parquet",
+    transformation_ctx="gold_monthly")</div>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>AWS's own guide calls this layer analytics.</strong> In the AWS Prescriptive Guidance on naming data lake buckets, the last layer holds aggregated data for specific use cases, in a consumption-ready format such as Parquet. (Read in the German edition on 2026-11-29, as the English pages were unavailable; the description is reported.) "For a specific use case" is the grain argument in four words.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers partitioning for Athena and partition pruning</span>
+      <h2>A query should open only what it needs</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">Athena charges by the data a query scans, so the layout of Gold's files decides the bill. Partitioning puts rows with the same value of one column under the same prefix, written Hive-style as <code>purchase_month=2018-03/</code>. When a query filters on that column, Athena reads only the matching prefixes and skips the rest. The Athena guide calls the partition columns virtual columns. What it costs per byte is taught in <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b4-athena-pay-per-byte.html">Learn AWS, deep dive 4</a>; here we choose the key.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A query filtered on purchase month 2018-03 meets the same 4,000 Silver rows laid out three ways. Unpartitioned: one file, all 4,000 rows scanned. Partitioned by purchase month: 22 prefixes, one opened, 266 rows scanned. Partitioned by customer state: 27 prefixes, all opened, because the filter is not on the key, 4,000 rows scanned.">
+        <defs>
+          <filter id="m5bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="23" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="m5bHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#986852" stroke-width="1" opacity=".5"/></pattern>
+        </defs>
+        <style>
+          .m5bH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m5bS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m5bC { font: 600 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m5bV { font: 800 16px Inter, sans-serif; fill: #5C3626; }
+          .m5bR { font: 800 12px Inter, sans-serif; fill: #991B1B; }
+          .m5bA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m5bN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m5bA" x="30" y="28">QUERY: WHERE purchase_month = '2018-03' (COMPUTED ON 4,000 SILVER ROWS)</text>
+
+        <g filter="url(#m5bSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="200" y="48" width="160" height="46" rx="8" transform="rotate(-0.4 280 71)" fill="url(#m5bHc)"/>
+          <rect x="200" y="124" width="20" height="46" rx="4" fill="#FAF1EC"/>
+          <rect x="226" y="124" width="20" height="46" rx="4" fill="#FAF1EC"/>
+          <rect x="252" y="124" width="20" height="46" rx="4" fill="#FAF1EC"/>
+          <rect x="278" y="124" width="20" height="46" rx="4" fill="#E8B84A"/>
+          <rect x="304" y="124" width="20" height="46" rx="4" fill="#FAF1EC"/>
+          <rect x="330" y="124" width="20" height="46" rx="4" fill="#FAF1EC"/>
+          <rect x="200" y="200" width="20" height="46" rx="4" fill="url(#m5bHc)"/>
+          <rect x="226" y="200" width="20" height="46" rx="4" fill="url(#m5bHc)"/>
+          <rect x="252" y="200" width="20" height="46" rx="4" fill="url(#m5bHc)"/>
+          <rect x="278" y="200" width="20" height="46" rx="4" fill="url(#m5bHc)"/>
+          <rect x="304" y="200" width="20" height="46" rx="4" fill="url(#m5bHc)"/>
+          <rect x="330" y="200" width="20" height="46" rx="4" fill="url(#m5bHc)"/>
+        </g>
+
+        <text class="m5bH" x="30" y="66">No partition key</text>
+        <text class="m5bS" x="30" y="84">one file</text>
+        <text class="m5bC" x="384" y="66">orders/part-0000.parquet</text>
+        <text class="m5bS" x="384" y="84">1 file opened</text>
+        <text class="m5bV" x="680" y="76">4,000 rows</text>
+        <text class="m5bS" x="780" y="76">100%</text>
+
+        <text class="m5bH" x="30" y="142">purchase_month</text>
+        <text class="m5bS" x="30" y="160">22 prefixes</text>
+        <text class="m5bC" x="384" y="142">purchase_month=2018-03/</text>
+        <text class="m5bS" x="384" y="160">1 of 22 opened (gold)</text>
+        <text class="m5bV" x="680" y="152">266 rows</text>
+        <text class="m5bS" x="780" y="152">6.7%</text>
+
+        <text class="m5bH" x="30" y="218">customer_state</text>
+        <text class="m5bS" x="30" y="236">27 prefixes</text>
+        <text class="m5bC" x="384" y="218">customer_state=SP/ ...</text>
+        <text class="m5bS" x="384" y="236">27 of 27 opened</text>
+        <text class="m5bR" x="680" y="228">4,000 rows</text>
+        <text class="m5bS" x="780" y="228">100%</text>
+
+        <text class="m5bN" x="30" y="278">Pruning works only when the query filters on the partition key. Six boxes stand for 22 and 27 prefixes.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the same rows, three layouts: only the key the query filters on lets Athena skip files</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Hive-style keys, and telling the catalog<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Athena finds partitions through the table definition in the Glue Data Catalog (the catalog itself is <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b3-the-glue-catalog.html">Learn AWS, deep dive 3</a>). A new partition folder in S3 is invisible to queries until the catalog knows about it. The Athena guide lists the ways:</p>
+        <table class="clean">
+          <tr><th>Way</th><th>What the Athena guide says about it (read 2026-11-29)</th></tr>
+          <tr><td><code>MSCK REPAIR TABLE</code></td><td>Works only with Hive-style <code>key=value</code> paths; can take a long time, only adds partitions and never removes old ones, so the guide calls it an inefficient way to manage partitions</td></tr>
+          <tr><td><code>ALTER TABLE ADD PARTITION</code></td><td>Adds a named partition at a given location; works for any path style</td></tr>
+          <tr><td>Partition projection</td><td>Athena computes partition values from table properties instead of looking them up; usable only from Athena, and the guide suggests ordinary partitions when more than half the projected ones would be empty</td></tr>
+        </table>
+        <p>Keep key names lower case. The guide warns that a camel-case path such as <code>userId=</code> is not added by <code>MSCK REPAIR TABLE</code>.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Too many keys is as bad as none<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The Athena tuning guide puts both sides plainly. Too many partition keys fragment a table into too many files that are too small. Too few, or none, make queries scan more than they need. Its advice: if your queries look at days, do not partition by hour, even if a few queries filter that finely; keep the rows sorted by time instead.</p>
+        <p>The build-along measures this on real rows. Partitioning by purchase day opens 31 files for a month query and scans the same 266 rows as partitioning by month, but leaves 594 files of about 7 rows each behind.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Check before you run<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The tuning guide suggests putting <code>EXPLAIN</code> in front of a query to see which partition values it will read, before paying for the scan. It also notes that Athena needs partition keys typed as strings to push the partition filter down into the Glue catalog, which is why <code>purchase_month</code> is stored as the text <code>2018-03</code> rather than a date.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>Columnar files already cut the scan; partitions cut it again.</strong> The Athena guide lists what Parquet and ORC give: only the columns a query needs are loaded, values stored together compress well, and file metadata lets the engine skip blocks it does not need. Compressed data is cheaper to query because you pay for bytes scanned before decompression. A partition key is the coarser cut on top: whole files are never opened.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers small files, compaction, table formats and the Gold contract</span>
+      <h2>Big files and a written promise</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">Two things keep a Gold table useful after the first month. Its files must stay reasonably large, because many small files make every query slower. And its promise must be written down, because the people who query Gold are not the people who built it. The first is a job of compaction; the second is a contract with three parts: schema, freshness and owner.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Left: one partition after a month of small nightly writes holds many small files; a compaction job rewrites them into one larger file. Two ways to compact: plain Parquet, where the writer or a Glue job rewrites the partition; and Apache Iceberg, where OPTIMIZE REWRITE DATA or managed compaction in the Glue Data Catalog does it. Right: the Gold contract card, with schema, freshness by 06:00 and owner.">
+        <defs>
+          <filter id="m5cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="37" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m5cAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m5cH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m5cL { font: 600 12px Inter, sans-serif; fill: #2B1D17; }
+          .m5cS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m5cG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m5cA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m5cN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m5cA" x="30" y="28">KEEP FILES LARGE</text>
+        <text class="m5cA" x="590" y="28">PUBLISH THE PROMISE (CONSTRUCTED)</text>
+
+        <g filter="url(#m5cSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="46" width="180" height="120" rx="10" transform="rotate(-0.4 120 106)" fill="#FFFFFF"/>
+          <rect x="42" y="84" width="22" height="22" rx="3" fill="#FAF1EC"/>
+          <rect x="70" y="84" width="22" height="22" rx="3" fill="#FAF1EC"/>
+          <rect x="98" y="84" width="22" height="22" rx="3" fill="#FAF1EC"/>
+          <rect x="126" y="84" width="22" height="22" rx="3" fill="#FAF1EC"/>
+          <rect x="154" y="84" width="22" height="22" rx="3" fill="#FAF1EC"/>
+          <rect x="42" y="114" width="22" height="22" rx="3" fill="#FAF1EC"/>
+          <rect x="70" y="114" width="22" height="22" rx="3" fill="#FAF1EC"/>
+          <rect x="98" y="114" width="22" height="22" rx="3" fill="#FAF1EC"/>
+          <rect x="126" y="114" width="22" height="22" rx="3" fill="#FAF1EC"/>
+          <rect x="154" y="114" width="22" height="22" rx="3" fill="#FAF1EC"/>
+          <rect x="370" y="46" width="180" height="120" rx="10" transform="rotate(0.4 460 106)" fill="#FFFFFF"/>
+          <rect x="390" y="84" width="140" height="52" rx="6" fill="#E3C9BC"/>
+          <path d="M214 106 L366 106" marker-end="url(#m5cAr)"/>
+          <rect x="30" y="200" width="250" height="78" rx="10" transform="rotate(0.4 155 239)" fill="#FAF1EC"/>
+          <rect x="300" y="200" width="250" height="78" rx="10" transform="rotate(-0.4 425 239)" fill="#FAF1EC"/>
+          <rect x="590" y="46" width="260" height="232" rx="12" transform="rotate(0.5 720 162)" fill="#E8B84A"/>
+        </g>
+
+        <text class="m5cH" x="44" y="68">After 30 nights</text>
+        <text class="m5cS" x="44" y="156">many small files</text>
+        <text class="m5cL" x="236" y="96">compaction job</text>
+        <text class="m5cH" x="384" y="68">After compaction</text>
+        <text class="m5cS" x="384" y="156">one larger file</text>
+
+        <text class="m5cH" x="44" y="224">Plain Parquet</text>
+        <text class="m5cS" x="44" y="244">the writer or a Glue job</text>
+        <text class="m5cS" x="44" y="260">rewrites the partition</text>
+        <text class="m5cH" x="314" y="224">Apache Iceberg</text>
+        <text class="m5cS" x="314" y="244">OPTIMIZE ... REWRITE DATA,</text>
+        <text class="m5cS" x="314" y="260">or managed compaction</text>
+
+        <text class="m5cH" x="606" y="72">gold.monthly_delivery_summary</text>
+        <text class="m5cL" x="606" y="104">Schema</text>
+        <text class="m5cG" x="606" y="122">purchase_month, placed,</text>
+        <text class="m5cG" x="606" y="138">delivered, late, late_rate</text>
+        <text class="m5cL" x="606" y="168">Freshness</text>
+        <text class="m5cG" x="606" y="186">rebuilt by 06:00 UTC+8 daily</text>
+        <text class="m5cL" x="606" y="216">Owner</text>
+        <text class="m5cG" x="606" y="234">operations analytics lead</text>
+        <text class="m5cG" x="606" y="258">changes announced 2 weeks ahead</text>
+
+        <text class="m5cN" x="30" y="308">Compaction keeps queries fast. The contract tells the people querying what they can rely on, and who to ask.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - two jobs keep Gold useful: rewriting small files into large ones, and publishing a contract someone answers for</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Why small files hurt<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The Athena tuning guide is direct: datasets made of many small files perform poorly, and loading one bigger file is faster than loading the same records from many smaller ones. It adds that more than 1,000 files in one partition can cause more serious problems, and that the best time to combine small files is before they are written. For small files, the overhead of a columnar format outweighs its benefits.</p>
+        <p>The guide does not give one recommended file size in megabytes. It states the default Parquet row group size, 128 MB, and advises against going below the defaults. Treat any single "right size" you hear as a team's rule of thumb, not an AWS number.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Plain Parquet or a table format: an open choice<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th></th><th>Plain Parquet on S3</th><th>Apache Iceberg tables</th></tr>
+          <tr><td>Changing rows</td><td>Rewrite whole files or partitions; updates are atomic per object only</td><td>Record-level insert, update and delete; ACID transactions in Athena</td></tr>
+          <tr><td>History</td><td>S3 versioning on objects, if switched on</td><td>Time travel queries over table snapshots</td></tr>
+          <tr><td>Compaction</td><td>Your job does it</td><td><code>OPTIMIZE ... REWRITE DATA</code>, or managed compaction in the Glue Data Catalog (Parquet tables, default target 512 MB)</td></tr>
+          <tr><td>Upkeep and limits</td><td>Few moving parts; every reader understands it</td><td><code>VACUUM</code> and snapshot expiry to run; Athena creates and operates on Iceberg v2 tables registered in the Glue catalog</td></tr>
+        </table>
+        <p>Practitioners disagree on which a medallion lake should start with. Teams with many writers, late corrections and audit needs tend to want the table format. Teams with one nightly batch per layer often find plain Parquet and a rebuild-the-partition job enough, with fewer things to maintain. Both are reasonable; the choice depends on how often rows change after they land. The same trade on Databricks, with Delta tables, is in <a href="https://phoebefu6.github.io/learn-databricks-with-phoebe/">Learn Databricks</a>.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>The contract Gold publishes<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>A Gold table is only as good as what its readers know about it. Three parts, written where readers will find them:</p>
+        <table class="clean">
+          <tr><th>Part</th><th>What it says</th><th>The check that proves it</th></tr>
+          <tr><td>Schema</td><td>Columns, types, meaning of each, grain of a row</td><td>The job fails if its output has a column the contract does not list</td></tr>
+          <tr><td>Freshness</td><td>When the table is rebuilt and how late it may be</td><td>A check on the newest partition's build time, every morning</td></tr>
+          <tr><td>Owner</td><td>The person who answers questions and approves changes</td><td>A name, not a team alias; reviewed when people move</td></tr>
+        </table>
+        <p>AWS Glue Data Quality has a rule for the freshness part, <code>DataFreshness</code>, which checks a date column against a window such as <code>&lt;= 24 hours</code> (session 4 introduced the rule language).</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>Managed compaction has a documented trigger.</strong> The Glue Data Catalog page on compaction says it starts when a table or a partition has more than 100 files, each below 75% of the target size, and that the target defaults to 512 MB if not set. That figure belongs to Iceberg tables managed by the catalog. It is not a general recommendation for plain Parquet, and the Athena guide gives none.</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Pick the partition key for Gold</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">The Constructed Ironbark Freight example needs one partition key for its order tables. You will try five keys on the bench's Silver layer, 4,000 real orders from the public Olist dataset standing in for Ironbark's, against two questions people ask, and read how many files each query opens and how many rows it scans. Rows scanned stand in for bytes; one file per partition is a simplification, said on the widget.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 350" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bar chart of rows scanned for the query delivered orders purchased in 2018-03, which returns 253 rows. No partition key: 4,000. Purchase month: 266. Purchase day: 266, but 594 files of about 7 rows. Customer state: 4,000. Order id: 4,000 across 4,000 one-row files.">
+        <defs>
+          <filter id="m5dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="43" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+        </defs>
+        <style>
+          .m5dL { font: 600 12px Inter, sans-serif; fill: #2B1D17; }
+          .m5dV { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m5dR { font: 800 12px Inter, sans-serif; fill: #991B1B; }
+          .m5dA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m5dN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m5dA" x="30" y="28">ROWS SCANNED FOR "DELIVERED, PURCHASED 2018-03" (253 ROWS RETURNED, COMPUTED)</text>
+
+        <g filter="url(#m5dSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M220 44 L220 300"/>
+          <rect x="220" y="54" width="400" height="30" rx="5" fill="#E3C9BC"/>
+          <rect x="220" y="104" width="27" height="30" rx="5" fill="#E8B84A"/>
+          <rect x="220" y="154" width="27" height="30" rx="5" fill="#E3C9BC"/>
+          <rect x="220" y="204" width="400" height="30" rx="5" fill="#E3C9BC"/>
+          <rect x="220" y="254" width="400" height="30" rx="5" fill="#FEF2F2"/>
+        </g>
+
+        <text class="m5dL" x="206" y="74" text-anchor="end">No partition key</text>
+        <text class="m5dL" x="206" y="124" text-anchor="end">purchase_month</text>
+        <text class="m5dL" x="206" y="174" text-anchor="end">purchase_day</text>
+        <text class="m5dL" x="206" y="224" text-anchor="end">customer_state</text>
+        <text class="m5dL" x="206" y="274" text-anchor="end">order_id</text>
+
+        <text class="m5dV" x="634" y="74">4,000 · 1 file</text>
+        <text class="m5dV" x="261" y="124">266 · 1 of 22 files opened</text>
+        <text class="m5dV" x="261" y="174">266 · 31 of 594 files, about 7 rows each</text>
+        <text class="m5dV" x="634" y="224">4,000 · 27 of 27 files</text>
+        <text class="m5dR" x="634" y="274">4,000 · 4,000 one-row files</text>
+
+        <text class="m5dN" x="30" y="326">Month and day scan the same rows; day leaves 594 tiny files. Rows stand in for bytes; one file per partition.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the month key scans 6.7% of the table for a month question; finer keys scan no less and multiply small files</figcaption>
+    </figure>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Write down the questions first.</strong> A partition key serves the filters people use. Ironbark's analysts gave two (constructed): delivered orders for one purchase month, and all orders to one customer state.</p>
+        <div class="prompt-box good"><span class="label">★ Step 1 · the two questions as Athena SQL (constructed, not run against AWS)</span>SELECT count(*) FROM silver.orders
+WHERE purchase_month = '2018-03' AND order_status = 'delivered';
+
+SELECT count(*) FROM silver.orders
+WHERE customer_state = 'SP';</div>
+      </div>
+      <div class="step">
+        <p><strong>Run the month question against every key.</strong> The widget opens on it. Read the table: no key and <code>purchase_month</code> both return the same 253 rows, but no key scans 4,000 and the month key scans 266 from one file of 22. <code>purchase_day</code> also scans 266, from 31 files of about 7 rows each, and <code>order_id</code> scans everything from 4,000 one-row files.</p>
+        <div class="mdl-bench" data-mode="partition"></div>
+      </div>
+      <div class="step">
+        <p><strong>Press "Query: All orders shipped to SP".</strong> Now <code>customer_state</code> wins: 1 file of 27, 1,725 rows, 43.1% of the table, because SP holds that share of the orders. The month key that was best a moment ago opens all 22 files and scans 4,000. No key is best for every question.</p>
+      </div>
+      <div class="step">
+        <p><strong>Choose, and write down why.</strong> Most Ironbark questions are about time, and new rows arrive by month, so the rebuild-the-touched-months job from Part 1 also works on month partitions. State questions are answered by a separate Gold table instead of a second key.</p>
+        <div class="prompt-box good"><span class="label">★ Step 4 · the decision, as Ironbark writes it (constructed)</span>TABLE      silver.orders, gold.monthly_delivery_summary
+KEY        purchase_month (string, 'YYYY-MM'), lower-case Hive style
+WHY        month questions scan 266 of 4,000 rows on the bench (6.7%)
+           late rows rebuild whole months; 22 partitions, about 182 rows per file
+NOT DAY    same 266 rows scanned, 594 files of about 7 rows
+NOT STATE  a separate gold.orders_by_state table answers state questions</div>
+      </div>
+      <div class="step">
+        <p><strong>Write the contract.</strong> Fill in the three parts for <code>gold.monthly_delivery_summary</code> and put the file beside the table's definition, where readers will look.</p>
+        <div class="prompt-box good"><span class="label">★ Step 5 · Ironbark Freight's Gold contract (constructed)</span>table       gold.monthly_delivery_summary
+grain       one row per purchase_month
+schema      purchase_month string, placed bigint, delivered bigint,
+            late bigint, late_rate double
+freshness   rebuilt nightly, ready by 06:00 UTC+8; check: newest build time
+owner       operations analytics lead (named person)
+changes     announced two weeks ahead; removed columns never reused</div>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>A second question gets a second table, not a second key.</strong> Nesting keys (<code>month=.../state=.../</code>) multiplies the partitions and shrinks the files. Gold tables are small and cheap to build; build one per question.</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>Before session 6</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>Write the grain of three tables you own.</strong> One sentence each: "one row per ...". If you cannot finish the sentence, the table answers no question in particular.</li>
+      <li><strong>List the filters people use.</strong> For one table, collect the <code>WHERE</code> clauses from five real queries and count which column appears most.</li>
+      <li><strong>Count files per partition.</strong> For one partitioned table, how many files does the newest partition hold, and how small is the smallest?</li>
+      <li><strong>Write one contract.</strong> Schema, freshness, owner, for the table people ask you about most.</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 5 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="1">
+      <p class="qtext">1 · On the bench, the month question scans 266 rows with a <code>purchase_month</code> key and 4,000 with a <code>customer_state</code> key. Why?</p>
+      <button class="qopt" type="button">A · State partitions are compressed less well</button>
+      <button class="qopt" type="button">B · Athena skips prefixes only when the query filters on the partition key; a month filter cannot rule out any state</button>
+      <button class="qopt" type="button">C · There are more states than months</button>
+      <button class="qopt" type="button">D · The state key holds duplicate rows</button>
+      <p class="qwhy">Pruning follows the filter. On the state question the result reverses: the state key scans 1,725 rows and the month key 4,000.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">2 · Partitioning by <code>purchase_day</code> scans the same 266 rows as <code>purchase_month</code> for a month question. What is the cost?</p>
+      <button class="qopt" type="button">A · None; finer is always better</button>
+      <button class="qopt" type="button">B · Athena cannot read day partitions</button>
+      <button class="qopt" type="button">C · It returns fewer rows</button>
+      <button class="qopt" type="button">D · 594 files of about 7 rows each: the many small files the Athena guide warns slow every query down</button>
+      <p class="qwhy">The guide's advice: if queries look at a coarser span, do not partition finer than that span.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="0">
+      <p class="qtext">3 · A colleague says "AWS recommends 512 MB files for Athena". What is accurate?</p>
+      <button class="qopt" type="button">A · 512 MB is the default compaction target for Iceberg tables managed by the Glue Data Catalog; the Athena tuning guide gives no single recommended file size</button>
+      <button class="qopt" type="button">B · It is the Athena minimum file size</button>
+      <button class="qopt" type="button">C · It is the S3 maximum object size</button>
+      <button class="qopt" type="button">D · It is the Parquet row group default</button>
+      <p class="qwhy">The Parquet row group default the Athena guide states is 128 MB. Quote the number with its context, or not at all.</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Amazon Athena User Guide: partitions, partition projection, performance tuning</span><span class="note">Hive-style keys, MSCK REPAIR vs ADD PARTITION, over-partitioning, small files, columnar formats and compression; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Athena Iceberg pages and Glue Data Catalog compaction</span><span class="note">Record-level changes, time travel, OPTIMIZE and VACUUM, managed compaction trigger and 512 MB default target; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS Glue: S3 connections (partitionKeys) and DQDL DataFreshness</span><span class="note">How the Gold job writes partitions; the freshness rule; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">AWS Prescriptive Guidance: the analytics layer</span><span class="note">Read in the German edition; English pages unavailable that day, so the description is reported</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">Plain Parquet or Iceberg; a recommended file size</span><span class="note">An open design choice taught both ways; no single file size is stated by the Athena guide</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">The partition exercise</span><span class="note">Computed on the bench's 4,000 Silver rows from the public Olist dataset (CC BY-NC-SA 4.0); rows stand in for bytes</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; its tables, SQL, contract and job code are invented and were not run against AWS</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 5 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>Grain first</b><span>One question, one table, one sentence: "one row per ...". Everything else follows.</span></div>
+      <div class="cheat-item"><b>Rebuild, do not patch</b><span>Recompute every partition the new rows touch, whole.</span></div>
+      <div class="cheat-item"><b>Partition key</b><span>The column people filter on. Lower-case Hive style, typed as string, registered in the catalog.</span></div>
+      <div class="cheat-item"><b>Not too fine</b><span>Finer keys scan no less and leave many small files. Sort within a partition instead.</span></div>
+      <div class="cheat-item"><b>Parquet or Iceberg</b><span>An open choice: how often do rows change after they land?</span></div>
+      <div class="cheat-item"><b>Contract</b><span>Schema, freshness, owner. Each one with a check that proves it.</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Next session</span>
+    <p>Four layers, three jobs, each correct when run by hand. Session 6 wires them into one nightly AWS Glue workflow with triggers, separates the failures that announce themselves from the quiet ones, and runs real rows through every gate on the layer-promotion bench.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 5 of 6 · learn-medallion-lake-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="04-silver-clean-conform-dedupe.html">← Prev: Silver: clean, conform, dedupe</a> &nbsp;·&nbsp; <a href="06-schedules-triggers-and-the-bench.html">Next: Schedules, triggers and the bench →</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/mdl-sample.js?v=1"></script>
+<script src="../assets/mdl-live.js?v=1"></script>
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>

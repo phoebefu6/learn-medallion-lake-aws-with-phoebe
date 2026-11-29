@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 2 of 6. Raw is the layer that promises the bytes are exactly what the source sent: how S3 keys and prefixes give a landing layout per source and date, how versioning and Object Lock keep it unedited, and why every batch gets a manifest written last.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Raw: land it untouched - learn medallion lake aws with phoebe">
+<meta property="og:description" content="Session 2 of 6. Keys, prefixes and landing dates; versioning, delete markers and Object Lock; the manifest that makes a batch replayable; a landing layout for three sources.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/courses/02-raw-land-it-untouched.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Raw: land it untouched - learn medallion lake aws with phoebe">
+<meta name="twitter:description" content="Session 2 of 6. For each row: which layer has it earned, and what check proves it? Raw's check is a manifest.">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 2 · Raw: land it untouched - learn medallion lake aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-medallion-lake-aws-with-phoebe</a> / Session 2 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Medallion Lake on AWS with Phoebe · Session 2 of 6</div>
+    <h1>Raw: land it <span class="accent">untouched</span></h1>
+    <p class="sub">Raw makes the plainest promise in the lake and the hardest one to keep: these are the bytes the source sent, and nobody has changed them since. Keeping it takes three things. A layout of key names that says where every file came from and when it landed. Bucket settings that turn an overwrite into a new version instead of a loss. And a small receipt beside every batch, so the next job knows the batch is whole.</p>
+    <div class="chip-row">
+      <span class="chip level">🟢 Foundations</span>
+      <span class="chip audience">Data leaders and analysts who know SQL and what S3 is</span>
+      <span class="chip audience">No AWS account needed: everything runs on the page</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · Keys, immutability, manifests</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: a landing layout</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">The question from session 1 still runs the room: for each row, which layer has it earned, and what check proves it? Tonight the layer is Raw, and its check is the simplest of the four: the files a batch said it would deliver are all there, with the row counts it claimed, and nothing has touched them. We stay with the Constructed Ironbark Freight example, a regional parcel carrier that exports orders from Amazon Redshift, pulls parcel scans from a carrier's API and receives depot rosters by SFTP. The company, its buckets and its files are invented. The S3 behaviour is real, read from the AWS documentation on 2026-11-29. Every command here is a walkthrough to read, and every output block is labelled illustrative.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> Ironbark Freight's Raw rule sheet: a prefix pattern for three sources, a manifest for one batch, and the S3 settings that keep Raw unedited.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers S3 keys, prefixes and a landing layout per source and date</span>
+      <h2>A key is a name, a prefix is a habit</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">Raw is where the source's bytes land. S3 gives a bucket no tables, no schemas and no real directories, only objects and the names you give them. So the layout of key names is the only organisation Raw has. A good layout answers three questions from the name alone: who sent this, what is it, and on which day did it arrive?</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 292" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Three object keys in Ironbark's Raw bucket, each split into six segments: source, table, year, month, day and file. Row one: redshift, orders, year=2026, month=11, day=03, export_0001.csv.gz. Row two: carrier_api, scans, year=2026, month=11, day=03, scans_0900.json. Row three: depot_sftp, rosters, year=2026, month=11, day=02, roster_wk45.csv. The year, month and day segments are highlighted and labelled as the landing date, not the business date.">
+        <defs>
+          <filter id="m2aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="53" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+        </defs>
+        <style>
+          .m2aC { font: 700 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m2aS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m2aA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m2aN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m2aA" x="30" y="28">IRONBARK'S RAW BUCKET: THREE KEY PATTERNS (CONSTRUCTED)</text>
+        <text class="m2aA" x="30" y="54">SOURCE</text>
+        <text class="m2aA" x="182" y="54">TABLE</text>
+        <text class="m2aA" x="304" y="54">LANDING DATE, NOT THE BUSINESS DATE</text>
+        <text class="m2aA" x="670" y="54">FILE</text>
+
+        <g filter="url(#m2aSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="66" width="130" height="40" rx="8" transform="rotate(-0.5 95 86)" fill="#FAF1EC"/>
+          <rect x="182" y="66" width="100" height="40" rx="8" transform="rotate(0.5 232 86)" fill="#FAF1EC"/>
+          <rect x="304" y="66" width="110" height="40" rx="8" transform="rotate(-0.4 359 86)" fill="#E8B84A"/>
+          <rect x="436" y="66" width="100" height="40" rx="8" transform="rotate(0.4 486 86)" fill="#E8B84A"/>
+          <rect x="558" y="66" width="90" height="40" rx="8" transform="rotate(-0.5 603 86)" fill="#E8B84A"/>
+          <rect x="670" y="66" width="180" height="40" rx="8" transform="rotate(0.3 760 86)" fill="#FFFFFF"/>
+
+          <rect x="30" y="122" width="130" height="40" rx="8" transform="rotate(0.5 95 142)" fill="#FAF1EC"/>
+          <rect x="182" y="122" width="100" height="40" rx="8" transform="rotate(-0.5 232 142)" fill="#FAF1EC"/>
+          <rect x="304" y="122" width="110" height="40" rx="8" transform="rotate(0.4 359 142)" fill="#E8B84A"/>
+          <rect x="436" y="122" width="100" height="40" rx="8" transform="rotate(-0.4 486 142)" fill="#E8B84A"/>
+          <rect x="558" y="122" width="90" height="40" rx="8" transform="rotate(0.5 603 142)" fill="#E8B84A"/>
+          <rect x="670" y="122" width="180" height="40" rx="8" transform="rotate(-0.3 760 142)" fill="#FFFFFF"/>
+
+          <rect x="30" y="178" width="130" height="40" rx="8" transform="rotate(-0.4 95 198)" fill="#FAF1EC"/>
+          <rect x="182" y="178" width="100" height="40" rx="8" transform="rotate(0.4 232 198)" fill="#FAF1EC"/>
+          <rect x="304" y="178" width="110" height="40" rx="8" transform="rotate(-0.5 359 198)" fill="#E8B84A"/>
+          <rect x="436" y="178" width="100" height="40" rx="8" transform="rotate(0.5 486 198)" fill="#E8B84A"/>
+          <rect x="558" y="178" width="90" height="40" rx="8" transform="rotate(-0.4 603 198)" fill="#E8B84A"/>
+          <rect x="670" y="178" width="180" height="40" rx="8" transform="rotate(0.3 760 198)" fill="#FFFFFF"/>
+        </g>
+
+        <text class="m2aC" x="42" y="91">redshift/</text>
+        <text class="m2aC" x="194" y="91">orders/</text>
+        <text class="m2aC" x="316" y="91">year=2026/</text>
+        <text class="m2aC" x="448" y="91">month=11/</text>
+        <text class="m2aC" x="570" y="91">day=03/</text>
+        <text class="m2aC" x="682" y="91">export_0001.csv.gz</text>
+
+        <text class="m2aC" x="42" y="147">carrier_api/</text>
+        <text class="m2aC" x="194" y="147">scans/</text>
+        <text class="m2aC" x="316" y="147">year=2026/</text>
+        <text class="m2aC" x="448" y="147">month=11/</text>
+        <text class="m2aC" x="570" y="147">day=03/</text>
+        <text class="m2aC" x="682" y="147">scans_0900.json</text>
+
+        <text class="m2aC" x="42" y="203">depot_sftp/</text>
+        <text class="m2aC" x="194" y="203">rosters/</text>
+        <text class="m2aC" x="316" y="203">year=2026/</text>
+        <text class="m2aC" x="448" y="203">month=11/</text>
+        <text class="m2aC" x="570" y="203">day=02/</text>
+        <text class="m2aC" x="682" y="203">roster_wk45.csv</text>
+
+        <text class="m2aS" x="30" y="242">who sent it</text>
+        <text class="m2aS" x="182" y="242">which dataset</text>
+        <text class="m2aS" x="304" y="242">the day the file landed in S3, in UTC</text>
+        <text class="m2aS" x="670" y="242">named by the export</text>
+
+        <text class="m2aN" x="30" y="270">The gold segments answer the next job's question: what landed since the last load?</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - one pattern for every source: who sent it, which dataset, the day it landed, then the file</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>Keys, prefixes and the folders the console draws<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>An S3 general purpose bucket is flat. Every object has a key, its unique name inside the bucket, and a prefix is simply the first characters of that name. The Amazon S3 User Guide (read 2026-11-29) says it in four words: "prefixes are not directories". The slash is a very common delimiter and nothing more, and a "folder" created in the S3 console is a 0-byte object whose key ends in a slash.</p>
+        <p>That is all Raw needs from the topic. How S3 stores and lists those keys, and what Parquet does inside a file, is taught in <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b1-s3-layout-and-parquet.html">Learn AWS, deep dive 1</a>.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Source, then table, then landing date<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The AWS Prescriptive Guidance guide on naming data lake buckets and paths gives a pattern for a raw bucket. The string below is literal, read in the German edition on 2026-11-29.</p>
+        <div class="prompt-box good"><span class="label">AWS Prescriptive Guidance raw path pattern (literal string) and Ironbark's version of it (constructed)</span>s3://companyname-raw-awsregion-awsaccount|uniqid-env/source/source_region/table/year=yyyy/month=mm/day=dd/table_&lt;yearmonthday&gt;.avro|csv
+
+s3://ironbark-raw-apsoutheast1-111122223333-dev/redshift/orders/year=2026/month=11/day=03/export_0001.csv.gz</div>
+        <p>Read it left to right: the source system, the table, then three date segments written as lower-case <code>key=value</code> pairs. The guide is reported to recommend that form, <code>year=yyyy</code> and not a bare <code>yyyy</code>, so that a catalog can register the partitions from the path; how a catalog does that is in <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b3-the-glue-catalog.html">Learn AWS, deep dive 3</a>. Ironbark operates in one Region, so it leaves out the guide's <code>source_region</code> segment.</p>
+        <p><strong>Which date goes in those segments?</strong> The guide's pattern does not say. The working convention for Raw is the <em>landing date</em>: the day the file arrived in S3. Two reasons. The job that reads Raw asks one question, "what is new since I last ran?", and a landing date answers it by prefix. And the business date, such as the day an order was purchased, is inside the file: nobody knows it until the file is parsed, and Raw promises not to open the bytes and rearrange them. One export can also carry orders from many purchase days, so there is no single business date to file it under.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Request rates per prefix<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>People sometimes design prefixes to make S3 faster. The numbers are worth knowing, and so is the fact that AWS's own pages disagree on them.</p>
+        <table class="clean">
+          <tr><th>Page read on 2026-11-29</th><th>What it says</th></tr>
+          <tr><td>Amazon S3 User Guide, performance design patterns</td><td>At least 3,500 PUT, COPY, POST or DELETE requests, or 11,000 GET or HEAD requests, per second per partitioned prefix</td></tr>
+          <tr><td>Amazon Athena User Guide, optimize data</td><td>Still carries an older figure: up to 5,500 requests per second to a single index partition</td></tr>
+        </table>
+        <p>A partitioned prefix is one whose keys S3 has moved to their own partition as traffic to them grew. That scaling is gradual, and the S3 guide says some 503 Slow Down responses can appear while it happens. The same page is clear that arranging keys into folder-like paths does not by itself raise the request rate. A nightly export of a few files is nowhere near these numbers. Design the layout for people and jobs to read, and treat the rates as a ceiling to check only if a source ever writes thousands of objects a second.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>AWS's own example path for a raw bucket.</strong> The Prescriptive Guidance guide prints this example: <code>s3://anycompany-raw-useast1-12345-dev/socialmedia/us/tb_products/year=2021/month=03/day=01/products_20210301.csv</code>. Source, source Region, table, three date segments, then a file that carries its date in its name. (The string and the layer name were read at source in the German edition on 2026-11-29; the English pages were unavailable that day, so the guide's reasons are reported, not quoted.)</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers versioning, delete markers, Object Lock and consistency</span>
+      <h2>Immutable means nobody, including you</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">"We never edit Raw" is a sentence every team says and few can prove. A well-meaning person re-exports a file to the same key, or tidies up a prefix, and the original bytes are gone with no record that they existed. S3 has two settings that turn the sentence into something the bucket enforces: versioning, which keeps every earlier copy of a key, and Object Lock, which refuses the change outright.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 328" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="One key followed through three actions in two buckets. In a versioning-enabled bucket: the first PUT creates version 1; a second PUT to the same key creates version 2 and keeps version 1; a DELETE adds a delete marker on top, both versions remain underneath, and a GET with no version id returns 404. In an unversioned bucket: the first PUT stores bytes A; the second PUT replaces them with bytes B and the earlier bytes are gone; the DELETE removes the object and nothing is left to restore.">
+        <defs>
+          <filter id="m2bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="67" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m2bAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m2bH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m2bL { font: 600 12px Inter, sans-serif; fill: #2B1D17; }
+          .m2bS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m2bA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m2bR { font: 800 11px Inter, sans-serif; fill: #991B1B; }
+          .m2bN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m2bA" x="30" y="28">ONE KEY, THREE ACTIONS, TWO BUCKETS</text>
+        <text class="m2bA" x="200" y="54">1 · PUT THE KEY</text>
+        <text class="m2bA" x="425" y="54">2 · PUT THE SAME KEY AGAIN</text>
+        <text class="m2bA" x="650" y="54">3 · DELETE THE KEY</text>
+
+        <g filter="url(#m2bSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="200" y="142" width="190" height="30" rx="7" transform="rotate(-0.4 295 157)" fill="#E8B84A"/>
+
+          <rect x="425" y="106" width="190" height="30" rx="7" transform="rotate(0.4 520 121)" fill="#FAF1EC"/>
+          <rect x="425" y="142" width="190" height="30" rx="7" transform="rotate(-0.3 520 157)" fill="#E8B84A"/>
+
+          <rect x="650" y="70" width="190" height="30" rx="7" transform="rotate(-0.4 745 85)" fill="#FFFFFF" stroke-dasharray="6 5"/>
+          <rect x="650" y="106" width="190" height="30" rx="7" transform="rotate(0.3 745 121)" fill="#FAF1EC"/>
+          <rect x="650" y="142" width="190" height="30" rx="7" transform="rotate(-0.4 745 157)" fill="#E8B84A"/>
+
+          <path d="M395 157 L420 157" marker-end="url(#m2bAr)"/>
+          <path d="M620 157 L645 157" marker-end="url(#m2bAr)"/>
+
+          <rect x="200" y="222" width="190" height="36" rx="7" transform="rotate(0.4 295 240)" fill="#FAF1EC"/>
+          <rect x="425" y="222" width="190" height="36" rx="7" transform="rotate(-0.4 520 240)" fill="#FAF1EC"/>
+          <rect x="650" y="222" width="190" height="36" rx="7" transform="rotate(0.3 745 240)" fill="#FEF2F2" stroke="#991B1B" stroke-dasharray="6 5"/>
+
+          <path d="M395 240 L420 240" marker-end="url(#m2bAr)"/>
+          <path d="M620 240 L645 240" marker-end="url(#m2bAr)"/>
+        </g>
+
+        <text class="m2bH" x="30" y="120">Versioning enabled</text>
+        <text class="m2bS" x="30" y="138">each write is kept</text>
+
+        <text class="m2bL" x="212" y="162">version 1 · current</text>
+        <text class="m2bS" x="200" y="192">GET returns version 1</text>
+
+        <text class="m2bL" x="437" y="126">version 2 · current</text>
+        <text class="m2bL" x="437" y="162">version 1 · kept</text>
+        <text class="m2bS" x="425" y="192">GET returns version 2</text>
+
+        <text class="m2bL" x="662" y="90">delete marker (current)</text>
+        <text class="m2bL" x="662" y="126">version 2 · kept</text>
+        <text class="m2bL" x="662" y="162">version 1 · kept</text>
+        <text class="m2bS" x="650" y="192">GET with no version id: 404</text>
+
+        <text class="m2bH" x="30" y="238">Unversioned</text>
+        <text class="m2bS" x="30" y="256">the default state</text>
+
+        <text class="m2bL" x="212" y="245">bytes A</text>
+        <text class="m2bS" x="200" y="278">GET returns bytes A</text>
+        <text class="m2bL" x="437" y="245">bytes B · the only copy</text>
+        <text class="m2bR" x="425" y="278">bytes A: earlier bytes gone</text>
+        <text class="m2bR" x="662" y="245">no object at this key</text>
+        <text class="m2bR" x="650" y="278">nothing left to restore</text>
+
+        <text class="m2bN" x="30" y="306">With versioning on, an overwrite adds a version and a delete adds a marker. Version 1 is still there.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the same three actions; in one bucket the first bytes survive all of them, in the other they are gone after the second</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Versioning: three states and a one-way door<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Versioning is a setting on the bucket, and the S3 User Guide (read 2026-11-29) gives it three states.</p>
+        <table class="clean">
+          <tr><th>State</th><th>What a second PUT to the same key does</th><th>What a DELETE does</th></tr>
+          <tr><td><strong>Unversioned</strong> (the default)</td><td>Replaces the bytes</td><td>Removes the object</td></tr>
+          <tr><td><strong>Versioning-enabled</strong></td><td>Stores a new version; the earlier version stays</td><td>Inserts a delete marker, which becomes the current version; every earlier version stays underneath</td></tr>
+          <tr><td><strong>Versioning-suspended</strong></td><td colspan="2">The only way to pause versioning on a bucket that has had it enabled, because such a bucket can never go back to unversioned</td></tr>
+        </table>
+        <p>That last cell is the one-way door: once a bucket has been version-enabled it can be suspended, never returned to the unversioned state. Decide it once, for the whole Raw bucket, on day one.</p>
+        <p>A delete marker is a placeholder that records "someone asked to delete this". After it, a plain GET with no version id returns a 404 with a header that says a delete marker answered. The data is not gone. To a job that lists the prefix, though, the file has disappeared, which is why a delete in Raw should still be treated as an incident and not as routine.</p>
+        <p>Two details from the same guide. Objects that were in the bucket before versioning was enabled carry a version id of <code>null</code>. And bucket settings take a little time to spread: AWS recommends waiting 15 minutes after first enabling versioning before writing.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Object Lock for files that must not change<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Versioning keeps the old bytes. Object Lock goes further and refuses the overwrite or the delete of a protected version. The S3 guide describes it as a write-once-read-many model, and states that it works only in buckets that have versioning enabled.</p>
+        <table class="clean">
+          <tr><th>Retention mode</th><th>In one line</th></tr>
+          <tr><td><strong>Governance</strong></td><td>Users cannot overwrite or delete a protected version unless they hold a special permission, <code>s3:BypassGovernanceRetention</code></td></tr>
+          <tr><td><strong>Compliance</strong></td><td>No user can overwrite or delete a protected version, and the guide includes the account's root user in that</td></tr>
+        </table>
+        <p>Alongside retention periods there is a legal hold, which has no expiry date. Most Raw layers need versioning and a rule about who may write. Object Lock earns its place when a regulator or a contract says the received file itself is the record. Who holds which permission is an IAM question, and belongs to the AWS Foundation course that follows in this series.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>What immutability costs<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Keeping everything is not free. The S3 guide is direct about it: each version of an object is the entire object, not a difference from the version before. A 3 MB export that is overwritten every night for a year, in a versioning-enabled bucket, is 365 full copies.</p>
+        <p>Two habits keep the bill honest.</p>
+        <ul>
+          <li><strong>Do not overwrite in the first place.</strong> A landing layout with a date in the prefix and a number in the file name gives every delivery its own key, so versions pile up only when something went wrong. Versioning then acts as a safety net, not as the storage plan.</li>
+          <li><strong>Age Raw into cheaper storage.</strong> The Prescriptive Guidance guide is reported to suggest lifecycle ideas along these lines: move raw data to an infrequent-access storage class after one year and to archive classes after two, while intermediate layers that can be rebuilt may be deleted after a shorter period such as 90 days. Those are examples in the guide, not rules, and the right numbers depend on how far back you expect to replay.</li>
+        </ul>
+        <p>Storage prices are not quoted here: they vary by Region and storage class, and none were read at source for this session.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>S3 is strongly consistent for one key, and makes no promise across keys.</strong> The Amazon S3 User Guide (read 2026-11-29) states that S3 gives strong read-after-write consistency for PUT and DELETE of objects in every AWS Region: write a new object, list the bucket straight away, and the object is in the list. It also says "Updates to a single key are atomic", and that there is no way to make atomic updates across keys. A batch of three files is three keys. A reader can arrive after the first file and before the third, see a perfectly consistent bucket, and still read a third of a batch. That gap is what the manifest in Part 3 closes.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers the landing manifest and replay</span>
+      <h2>A manifest is the batch's receipt</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A courier does not leave parcels on a dock without a delivery note. The note says how many parcels, from whom, and when, so the person receiving can count before signing. A landing manifest is that note for a batch of files: one small object, written by the export, listing what it delivered. It is a working convention that data teams use, not an S3 or AWS Glue feature, and it is the check that proves Raw's promise.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 298" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A Redshift export writes four objects in order into the prefix redshift/orders/year=2026/month=11/day=03: export_0001.csv.gz with 41,200 rows, export_0002.csv.gz with 41,200 rows, export_0003.csv.gz with 38,166 rows, and last of all _manifest.json recording a total of 120,566 rows. An arrow runs from the manifest to gate 1: the Bronze job starts only when the manifest exists and row counts match. A dashed replay arrow loops from the manifest back up to the same files.">
+        <defs>
+          <filter id="m2cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="79" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m2cAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m2cH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m2cC { font: 700 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m2cP { font: 400 11px ui-monospace, Menlo, monospace; fill: #6B5549; }
+          .m2cS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m2cG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m2cA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m2cN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m2cA" x="30" y="28">ONE BATCH, WRITTEN IN ORDER (CONSTRUCTED)</text>
+        <text class="m2cP" x="250" y="58">redshift/orders/year=2026/month=11/day=03/</text>
+
+        <g filter="url(#m2cSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="101" width="150" height="60" rx="10" transform="rotate(-0.5 105 131)" fill="#FAF1EC"/>
+          <path d="M185 131 L245 131" marker-end="url(#m2cAr)"/>
+
+          <rect x="250" y="70" width="280" height="34" rx="8" transform="rotate(0.3 390 87)" fill="#FFFFFF"/>
+          <rect x="250" y="114" width="280" height="34" rx="8" transform="rotate(-0.3 390 131)" fill="#FFFFFF"/>
+          <rect x="250" y="158" width="280" height="34" rx="8" transform="rotate(0.3 390 175)" fill="#FFFFFF"/>
+          <rect x="250" y="202" width="280" height="34" rx="8" transform="rotate(-0.3 390 219)" fill="#E8B84A"/>
+
+          <path d="M535 219 L615 219" marker-end="url(#m2cAr)"/>
+          <rect x="620" y="185" width="230" height="68" rx="10" transform="rotate(0.4 735 219)" fill="#FAF1EC"/>
+
+          <path d="M572 211 C 604 180, 604 112, 538 90" stroke-dasharray="6 5" marker-end="url(#m2cAr)"/>
+        </g>
+
+        <text class="m2cH" x="42" y="126">Redshift export</text>
+        <text class="m2cS" x="42" y="144">4 writes, in order</text>
+
+        <text class="m2cC" x="262" y="92">export_0001.csv.gz</text>
+        <text class="m2cS" x="400" y="92">1st · 41,200 rows</text>
+        <text class="m2cC" x="262" y="136">export_0002.csv.gz</text>
+        <text class="m2cS" x="400" y="136">2nd · 41,200 rows</text>
+        <text class="m2cC" x="262" y="180">export_0003.csv.gz</text>
+        <text class="m2cS" x="400" y="180">3rd · 38,166 rows</text>
+        <text class="m2cC" x="262" y="224">_manifest.json</text>
+        <text class="m2cG" x="372" y="224">last · 120,566 rows</text>
+
+        <text class="m2cA" x="625" y="96">REPLAY</text>
+        <text class="m2cS" x="625" y="114">weeks later, the manifest still</text>
+        <text class="m2cS" x="625" y="130">names the same files and counts</text>
+
+        <text class="m2cH" x="632" y="208">Gate 1 · the Bronze job</text>
+        <text class="m2cS" x="632" y="226">starts only when the manifest</text>
+        <text class="m2cS" x="632" y="242">exists and row counts match</text>
+
+        <text class="m2cN" x="30" y="276">The manifest is the last object written, so its presence means the whole batch has landed.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - three data files, then the receipt; the next job waits for the receipt, and a replay starts from it</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>What the manifest records<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Five things, and nothing clever: which batch this is, where it came from, when the source was read, which files were written, and what each file should contain. Times are in UTC so that nobody has to ask which office wrote them.</p>
+        <div class="prompt-box good"><span class="label">A landing manifest for one orders batch (constructed)</span>{
+  "batch_id": "redshift-orders-2026-11-03",
+  "source": "redshift.sales.orders",
+  "extract_started_utc": "2026-11-03T01:10:04Z",
+  "extract_finished_utc": "2026-11-03T01:13:37Z",
+  "landing_prefix": "redshift/orders/year=2026/month=11/day=03/",
+  "files": [
+    { "key": "export_0001.csv.gz", "rows": 41200, "bytes": 3518442, "sha256": "9f2c61d0...a41e" },
+    { "key": "export_0002.csv.gz", "rows": 41200, "bytes": 3522097, "sha256": "07be3a95...c2d8" },
+    { "key": "export_0003.csv.gz", "rows": 38166, "bytes": 3264310, "sha256": "e41a7c3b...5f09" }
+  ],
+  "total_files": 3,
+  "total_rows": 120566
+}</div>
+        <p>The row counts let the next job check completeness. The byte counts and checksums let it check that each file is the one the export wrote and not a truncated or replaced copy. The extract times answer the question an analyst asks a month later: "as of when was this the truth in the warehouse?"</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Write the manifest last<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Part 2 ended on a gap: S3 cannot write several keys as one atomic step. The manifest closes it by order alone. The export writes every data file first and the manifest only when all of them have succeeded. A reader that finds no manifest knows the batch is still arriving, or failed halfway, and leaves it alone.</p>
+        <p>The manifest is also a convenient thing to react to. S3 Event Notifications can announce a new object to one of four destinations: an Amazon SNS topic, an Amazon SQS queue, an AWS Lambda function or Amazon EventBridge. When the object being announced is the <code>_manifest.json</code>, the announcement means "a complete batch has landed", not "a file has appeared".</p>
+        <p>Two cautions, both from the S3 User Guide (read 2026-11-29).</p>
+        <ul>
+          <li><strong>Delivery is at least once.</strong> A notification usually arrives within seconds, can sometimes take a minute or longer, and may arrive more than once. So whatever job reacts must be safe to start twice for the same batch. Making a load safe to repeat is the subject of session 3.</li>
+          <li><strong>Beware the loop.</strong> If the job that a notification starts writes back into the bucket that sent the notification, it can trigger itself again. The guide's advice is to use two buckets, or to limit the trigger to the prefix used for incoming objects. A separate bucket per layer, as in session 1, already gives you that.</li>
+        </ul>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Replay: three questions before you rerun<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Replay means loading a batch again from Raw, usually because the logic downstream was wrong. Raw exists to make that possible. Before anyone presses the button, three questions.</p>
+        <ol>
+          <li><strong>Is Raw unchanged?</strong> List the versions under the batch's prefix. One version per key and no delete markers means the bytes are the ones that landed. Anything else, compare against the checksums in the manifest first.</li>
+          <li><strong>Which batch id?</strong> "Reload last Tuesday" is ambiguous. "Reload <code>redshift-orders-2026-11-03</code>" names three files and 120,566 rows, and anyone can check afterwards that those are what was loaded.</li>
+          <li><strong>Will the next layer double-load?</strong> Bronze promises every landed row exactly once. If the first load is still in Bronze and the replay adds the same rows again, the promise is broken by the fix. AWS Glue keeps a record of which source files a job has already processed, called a job bookmark; how it behaves on a rerun, and what it does not protect, is session 3.</li>
+        </ol>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>"At least once" is a design instruction.</strong> The S3 User Guide's page on Event Notifications (read 2026-11-29) says notifications are designed to be delivered at least once: one object can produce the same announcement twice. AWS is telling you where the duty sits. S3 will not lose the announcement; the receiver must cope with a repeat. A pipeline that counts on exactly one notification per batch will, sooner or later, load a batch twice, and the manifest's batch id is the cheapest way to notice.</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Design the landing layout for three sources</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">Ironbark Freight (Constructed Ironbark Freight example) has three sources arriving in one bucket with whatever name each sender chose. One of the files is replaced every night, so yesterday's export no longer exists anywhere. You will list what each source sends, give each a prefix pattern, write the receipt for one batch, read the two commands that keep earlier bytes, and finish with a one-page rule sheet. Work on paper or in a text file; nothing here needs an AWS account.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 304" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Before and after. Today, five keys sit in one pile: orders_export_latest.csv, which is overwritten every night; scans (2).json; Roster Nov FINAL.xlsx; orders_export_latest_OLD.csv; and new folder/scans.json, with no source, no date and no receipt. Designed: the same deliveries as redshift/orders/year=2026/month=11/day=03/export_0001.csv.gz, a _manifest.json in the same prefix as the batch's receipt, carrier_api/scans/year=2026/month=11/day=03/scans_0900.json, and depot_sftp/rosters/year=2026/month=11/day=02/roster_wk45.csv.">
+        <defs>
+          <filter id="m2dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="97" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="m2dHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#986852" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="m2dAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m2dH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m2dC { font: 700 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m2dP { font: 400 11px ui-monospace, Menlo, monospace; fill: #6B5549; }
+          .m2dQ { font: 400 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m2dS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m2dG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m2dA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m2dR { font: 800 11px Inter, sans-serif; fill: #991B1B; }
+          .m2dN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m2dA" x="30" y="36">TODAY: FIVE KEYS IN ONE PILE (CONSTRUCTED)</text>
+        <text class="m2dA" x="440" y="36">DESIGNED: SOURCE / TABLE / LANDING DATE / FILE</text>
+
+        <g filter="url(#m2dSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="50" width="360" height="208" rx="10" transform="rotate(-0.3 210 154)" fill="url(#m2dHc)"/>
+          <path d="M397 154 L433 154" marker-end="url(#m2dAr)"/>
+          <rect x="440" y="50" width="410" height="46" rx="8" transform="rotate(0.3 645 73)" fill="#FAF1EC"/>
+          <rect x="440" y="104" width="410" height="46" rx="8" transform="rotate(-0.3 645 127)" fill="#E8B84A"/>
+          <rect x="440" y="158" width="410" height="46" rx="8" transform="rotate(0.3 645 181)" fill="#FAF1EC"/>
+          <rect x="440" y="212" width="410" height="46" rx="8" transform="rotate(-0.3 645 235)" fill="#FAF1EC"/>
+        </g>
+
+        <rect x="42" y="62" width="336" height="184" rx="6" fill="#FFFFFF"/>
+        <text class="m2dH" x="54" y="84">What is in the bucket now</text>
+        <text class="m2dC" x="54" y="106">orders_export_latest.csv</text>
+        <text class="m2dR" x="54" y="122">overwritten every night</text>
+        <text class="m2dC" x="54" y="144">scans (2).json</text>
+        <text class="m2dC" x="54" y="162">Roster Nov FINAL.xlsx</text>
+        <text class="m2dC" x="54" y="180">orders_export_latest_OLD.csv</text>
+        <text class="m2dC" x="54" y="198">new folder/scans.json</text>
+        <text class="m2dS" x="54" y="226">no source, no date, no receipt</text>
+
+        <text class="m2dP" x="452" y="69">redshift/orders/year=2026/month=11/day=03/</text>
+        <text class="m2dC" x="452" y="86">export_0001.csv.gz</text>
+
+        <text class="m2dQ" x="452" y="123">redshift/orders/year=2026/month=11/day=03/</text>
+        <text class="m2dC" x="452" y="140">_manifest.json</text>
+        <text class="m2dG" x="560" y="140">the batch's receipt, written last</text>
+
+        <text class="m2dP" x="452" y="177">carrier_api/scans/year=2026/month=11/day=03/</text>
+        <text class="m2dC" x="452" y="194">scans_0900.json</text>
+
+        <text class="m2dP" x="452" y="231">depot_sftp/rosters/year=2026/month=11/day=02/</text>
+        <text class="m2dC" x="452" y="248">roster_wk45.csv</text>
+
+        <text class="m2dN" x="30" y="282">Same deliveries, new names: every key now says who sent it, what it is and the day it landed.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - the files do not change; the names start carrying the source, the dataset, the landing date and a receipt</figcaption>
+    </figure>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>List the three sources and what each sends.</strong> Before any naming, write down the facts of each delivery: who sends, how often, in what format, and what happens to the file today. The last column is where the damage shows.</p>
+        <div class="prompt-box good"><span class="label">★ Step 1 · Ironbark Freight's three sources (constructed)</span>SOURCE            SENDS                  HOW OFTEN   FORMAT        TODAY
+Redshift          orders table export    nightly     gzipped CSV   one key, overwritten every night
+Carrier scan API  parcel scan events     hourly      JSON          saved by hand, names like "scans (2).json"
+Depot SFTP        staff rosters          weekly      CSV           re-saved as a workbook and renamed by a person</div>
+      </div>
+      <div class="step">
+        <p><strong>Write the prefix pattern per source.</strong> One pattern, three sources: source, table, landing date, file. The date segments are the day the file landed, in UTC, as lower-case <code>key=value</code> pairs. The file name carries a sequence number or a time so that no delivery ever reuses a key. The roster lands as the CSV the depot system writes, not as the workbook someone made from it.</p>
+        <div class="prompt-box good"><span class="label">★ Step 2 · prefix patterns for the Raw bucket (constructed)</span>bucket   ironbark-raw-apsoutheast1-111122223333-dev
+
+redshift/orders/year=YYYY/month=MM/day=DD/export_NNNN.csv.gz
+redshift/orders/year=YYYY/month=MM/day=DD/_manifest.json
+
+carrier_api/scans/year=YYYY/month=MM/day=DD/scans_HHMM.json
+carrier_api/scans/year=YYYY/month=MM/day=DD/_manifest_HHMM.json
+
+depot_sftp/rosters/year=YYYY/month=MM/day=DD/roster_wkWW.csv
+depot_sftp/rosters/year=YYYY/month=MM/day=DD/_manifest.json
+
+YYYY, MM, DD = the UTC day the file landed, never a date read from inside the file</div>
+      </div>
+      <div class="step">
+        <p><strong>Write the manifest for one orders batch.</strong> Take the nightly export that landed on 3 November 2026: three files. Fill in the receipt. Add the rows by hand and check the total, because the Bronze job will do exactly that.</p>
+        <div class="prompt-box good"><span class="label">★ Step 3 · manifest for batch redshift-orders-2026-11-03 (constructed)</span>batch_id              redshift-orders-2026-11-03
+source                redshift.sales.orders
+extract_started_utc   2026-11-03T01:10:04Z
+extract_finished_utc  2026-11-03T01:13:37Z
+landing_prefix        redshift/orders/year=2026/month=11/day=03/
+
+FILE                  ROWS      BYTES      SHA256
+export_0001.csv.gz    41,200    3,518,442  9f2c61d0...a41e
+export_0002.csv.gz    41,200    3,522,097  07be3a95...c2d8
+export_0003.csv.gz    38,166    3,264,310  e41a7c3b...5f09
+
+total_files           3
+total_rows            120,566   (41,200 + 41,200 + 38,166)
+written               last, after all three files succeeded</div>
+      </div>
+      <div class="step">
+        <p><strong>Read the two commands that keep earlier bytes.</strong> You are not running these; read them for what each one changes and what the answer looks like. The first switches versioning on for the Raw bucket, which is the one-way door from Part 2. The second lists every version under a prefix. In the illustrative answer, someone re-exported the first file to the same key a day later and then deleted it: find the two versions and the delete marker, and notice that the original from 3 November is still listed.</p>
+        <div class="prompt-box good"><span class="label">★ Step 4 · the two commands (constructed bucket name; account id is a documentation placeholder)</span>aws s3api put-bucket-versioning --bucket ironbark-raw-apsoutheast1-111122223333-dev --versioning-configuration Status=Enabled
+
+aws s3api list-object-versions --bucket ironbark-raw-apsoutheast1-111122223333-dev --prefix redshift/orders/</div>
+        <div class="prompt-box good"><span class="label">illustrative output, not run against AWS</span>{
+  "Versions": [
+    {
+      "Key": "redshift/orders/year=2026/month=11/day=03/export_0001.csv.gz",
+      "VersionId": "EXAMPLEv2.k7Qm3TtZp0",
+      "IsLatest": false,
+      "LastModified": "2026-11-04T01:12:58+00:00",
+      "Size": 3519007
+    },
+    {
+      "Key": "redshift/orders/year=2026/month=11/day=03/export_0001.csv.gz",
+      "VersionId": "EXAMPLEv1.b2Hx9RwLs4",
+      "IsLatest": false,
+      "LastModified": "2026-11-03T01:11:02+00:00",
+      "Size": 3518442
+    }
+  ],
+  "DeleteMarkers": [
+    {
+      "Key": "redshift/orders/year=2026/month=11/day=03/export_0001.csv.gz",
+      "VersionId": "EXAMPLEdm.x5Vn1YcKd8",
+      "IsLatest": true,
+      "LastModified": "2026-11-05T09:41:20+00:00"
+    }
+  ]
+}</div>
+        <p>Read it against the manifest from step 3. The version from 3 November is 3,518,442 bytes, the size the manifest recorded. The version from 4 November is a different size, so it is not what the batch delivered. The delete marker is the current version, which is why a plain listing of the prefix would show no file at all.</p>
+      </div>
+      <div class="step">
+        <p><strong>Write the Raw rule sheet.</strong> One page that a new team member can read in two minutes and that a reviewer can check against the bucket. The retention line is a decision for Ironbark's owners, shown here as one reasonable answer.</p>
+        <div class="prompt-box good"><span class="label">★ Step 5 · Ironbark Freight's Raw rule sheet (constructed)</span>RULE              WHAT IT SAYS                                             HOW IT IS CHECKED
+Who may write     the three export roles only; no person, no later job    bucket permissions, reviewed quarterly
+Nobody edits      a landed key is never overwritten, moved or renamed     one version per key, no delete markers
+Versioning        enabled on the Raw bucket from day one                  bucket setting; it cannot go back to unversioned
+Layout            source / table / year= / month= / day= / file           a key that does not match is refused or reported
+Landing date      the date segments are the UTC day the file landed       compare with the manifest's extract times
+Manifest last     every batch ends with a manifest; no manifest, no load  Bronze job starts from the manifest only
+Retention         keep everything; move to cheaper storage after a year   lifecycle rule on the bucket, owner named
+Replay            by batch id, after checking versions and checksums      the three questions in Part 3</div>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>Partition Raw by landing date; keep business dates for Silver and Gold.</strong> Raw is organised for the job that asks "what arrived?". Silver and Gold are organised for people who ask "what happened in March?". Mixing the two in one layer is how a late-arriving order ends up filed under a day nobody will ever look at again.</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>Before session 3</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>Map your own sources.</strong> Take three feeds you depend on. For each, write who sends it, how often, the format, and the key or file name it arrives under today.</li>
+      <li><strong>Write one manifest by hand.</strong> Pick one real delivery and write its receipt: batch id, source, extract time in UTC, each file with its row count, and the total. Note which of those numbers you could not find.</li>
+      <li><strong>Find one file that gets overwritten in place.</strong> A "latest" export, a shared workbook, a nightly dump with a fixed name. Write down what was lost the last time it was replaced, and who would have noticed.</li>
+      <li><strong>Decide retention for Raw.</strong> How far back might you need to replay: a month, a year, seven years? Write the number, the reason, and who gets to change it.</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 2 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="2">
+      <p class="qtext">1 · Ironbark's Raw bucket has versioning enabled. Someone deletes <code>export_0001.csv.gz</code> with a plain delete. What has happened to the bytes?</p>
+      <button class="qopt" type="button">A · They are removed permanently, as in any bucket</button>
+      <button class="qopt" type="button">B · The bucket switches itself back to unversioned</button>
+      <button class="qopt" type="button">C · S3 inserts a delete marker as the current version; the earlier versions are still stored, and a GET with no version id returns 404</button>
+      <button class="qopt" type="button">D · The file moves to a folder called deleted</button>
+      <p class="qwhy">In a versioning-enabled bucket a delete adds a marker on top and removes nothing. The file looks gone to a plain listing, which is why it still counts as an incident, but the bytes that landed are underneath.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="0">
+      <p class="qtext">2 · Why are the date segments in a Raw key the landing date and not the business date, such as the day an order was purchased?</p>
+      <button class="qopt" type="button">A · The job that reads Raw asks "what is new?", and the business date is not known until the file is parsed; one file can also hold many business dates</button>
+      <button class="qopt" type="button">B · S3 rejects keys that contain business dates</button>
+      <button class="qopt" type="button">C · Landing dates make S3 requests faster</button>
+      <button class="qopt" type="button">D · AWS requires it for every raw bucket</button>
+      <p class="qwhy">Raw is organised around arrival, because arrival is all anyone knows without opening the bytes. Business dates become partition keys later, in Silver and Gold, once the rows are typed.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">3 · The export writes three data files and then <code>_manifest.json</code>. Why is the manifest written last?</p>
+      <button class="qopt" type="button">A · S3 sorts keys that start with an underscore to the end</button>
+      <button class="qopt" type="button">B · A manifest written first makes the export faster</button>
+      <button class="qopt" type="button">C · Versioning only works on the last object in a prefix</button>
+      <button class="qopt" type="button">D · S3 cannot write several keys as one atomic step, so the manifest's presence is the signal that the whole batch has landed</button>
+      <p class="qwhy">Updates to one key are atomic; updates across keys are not. A reader that waits for the manifest never picks up a batch that is half written, and the manifest's counts let it check the rest.</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Amazon S3 User Guide: keys, prefixes, folders, consistency</span><span class="note">Flat namespace, a prefix as the start of a key name, console folders as 0-byte objects, strong read-after-write consistency, single-key atomic updates; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Amazon S3 User Guide: Versioning, delete markers, Object Lock</span><span class="note">Three versioning states, no return to unversioned, delete markers and the 404, each version a whole object, governance and compliance retention modes; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Amazon S3 User Guide: performance design patterns and Event Notifications</span><span class="note">3,500 writes or 11,000 reads per second per partitioned prefix (the Athena tuning page still shows 5,500); four notification destinations, at-least-once delivery, the loop warning; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">AWS Prescriptive Guidance: bucket and path names for data lake layers</span><span class="note">Raw path pattern and example path are literal strings read in the German edition 2026-11-29; English pages unavailable that day, so the partition-naming advice and lifecycle ideas are reported</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">The landing manifest, and landing date as the Raw partition</span><span class="note">Working conventions, not AWS features; the reasoning is given on the page and no AWS guide read for this session prescribes either</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; its sources, keys, manifest, version listing and rule sheet are invented for teaching, and no command on this page was run against AWS</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 2 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>Keys not folders</b><span>A bucket is flat. A prefix is the start of a key name; the slash is only a common delimiter.</span></div>
+      <div class="cheat-item"><b>Source, table, landing date</b><span>source / table / year= / month= / day= / file. The date is the day the file landed, in UTC.</span></div>
+      <div class="cheat-item"><b>Versioning</b><span>Enabled, an overwrite adds a version and a delete adds a marker. It can be suspended, never undone.</span></div>
+      <div class="cheat-item"><b>Object Lock</b><span>Write once, read many. Needs versioning. Governance can be bypassed with a permission; compliance cannot.</span></div>
+      <div class="cheat-item"><b>Manifest last</b><span>The batch's receipt: files, rows, bytes, checksums, extract time. No manifest, no load.</span></div>
+      <div class="cheat-item"><b>Replay</b><span>Is Raw unchanged? Which batch id? Will the next layer double-load? Answer all three first.</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Next session</span>
+    <p>Raw now holds untouched files with a receipt beside each batch. Session 3 moves to Bronze, where an AWS Glue job reads Raw and must load every row exactly once, including on the night the job is started twice.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 2 of 6 · learn-medallion-lake-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="01-four-layers-four-promises.html">← Prev: Four layers, four promises</a> &nbsp;·&nbsp; <a href="03-bronze-glue-jobs-that-extract.html">Next: Bronze: Glue jobs that extract →</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>

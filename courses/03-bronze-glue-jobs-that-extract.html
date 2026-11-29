@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 3 of 6. Bronze is built by an AWS Glue extract job: the anatomy of a Glue script, what a DynamicFrame does with a column that changes type, and why a job bookmark decides whether a rerun loads every row once or twice.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Bronze: Glue jobs that extract - learn medallion lake aws with phoebe">
+<meta property="og:description" content="Session 3 of 6. Read a Glue extract script line by line, then predict what a rerun does with the job bookmark enabled and disabled, checked on real row counts.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/courses/03-bronze-glue-jobs-that-extract.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Bronze: Glue jobs that extract - learn medallion lake aws with phoebe">
+<meta name="twitter:description" content="Session 3 of 6. For each row: which layer has it earned, and what check proves it?">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 3 · Bronze: Glue jobs that extract - learn medallion lake aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-medallion-lake-aws-with-phoebe</a> / Session 3 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Medallion Lake on AWS with Phoebe · Session 3 of 6</div>
+    <h1>Bronze: Glue jobs that <span class="accent">extract</span></h1>
+    <p class="sub">Raw holds the bytes as they arrived. Bronze promises something harder: every landed row, exactly once, in a format you can query. That promise is kept or broken by one job, and mostly by one setting on that job. Tonight we read an AWS Glue extract script line by line, see what Glue does with a column that cannot make up its mind about its type, and predict what happens when the same job runs twice.</p>
+    <div class="chip-row">
+      <span class="chip level">🟡 Core</span>
+      <span class="chip audience">Data leaders and analysts who know SQL and what S3 is</span>
+      <span class="chip audience">No AWS account needed: everything runs on the page</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · Job, DynamicFrame, bookmark</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: predict the rerun</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">The question that runs through all six sessions: for each row, which layer has it earned, and what check proves it? For Bronze the answer is short. A row has earned Bronze when it landed in Raw and has been loaded exactly once, and the check is a row count against the landing manifest from session 2. We stay with the Constructed Ironbark Freight example: a regional parcel carrier whose order exports land in S3 as CSV every night. The company, its buckets and its script are invented. The AWS Glue behaviour is real, read from the AWS Glue Developer Guide on 2026-11-29. You do not need an AWS account: the script and the commands are walkthroughs you read here, every code block is labelled constructed or illustrative, and the rerun exercise runs in this page.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> Ironbark Freight's Bronze extract job read line by line, its job definition, and a prediction for what a rerun does with the bookmark enabled and disabled, checked on real row counts.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers the anatomy of an AWS Glue job</span>
+      <h2>A script, some parameters and a few workers</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">AWS Glue is AWS's serverless service for ETL jobs. ETL means extract, transform, load: read data from a source, change it, write it to a target. Serverless means you do not start or patch any machines; you say how much computing power the job may use and AWS supplies it for the length of the run. A Glue job is a script plus the sources it reads and the targets it writes, and the script runs on Apache Spark, an open-source engine that splits one large piece of work across several machines. PySpark is Spark's Python interface, and it is what a Glue script is usually written in. Seven steps appear in nearly every extract script, in the same order.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 498" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A Glue extract script as seven steps from top to bottom: getResolvedOptions reads the parameters, GlueContext starts Glue on Spark, job.init opens the job, create_dynamic_frame.from_options reads Raw into a DynamicFrame with a transformation_ctx, apply_mapping maps the columns, write_dynamic_frame.from_options writes Parquet to Bronze, and job.commit closes the job. Beside them a bookmark state box records which Raw files this job has already read. job.init reads the state and job.commit saves it.">
+        <defs>
+          <filter id="m3aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="53" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m3aAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m3aC { font: 700 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m3aL { font: 700 12px Inter, sans-serif; fill: #2B1D17; }
+          .m3aS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m3aG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m3aA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m3aN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m3aA" x="30" y="28">ONE GLUE EXTRACT SCRIPT, TOP TO BOTTOM</text>
+
+        <g filter="url(#m3aSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="300" y="46" width="250" height="40" rx="9" transform="rotate(-0.4 425 66)" fill="#FAF1EC"/>
+          <rect x="300" y="104" width="250" height="40" rx="9" transform="rotate(0.3 425 124)" fill="#FAF1EC"/>
+          <rect x="300" y="162" width="250" height="40" rx="9" transform="rotate(-0.3 425 182)" fill="#E3C9BC"/>
+          <rect x="300" y="220" width="250" height="40" rx="9" transform="rotate(0.4 425 240)" fill="#FAF1EC"/>
+          <rect x="300" y="278" width="250" height="40" rx="9" transform="rotate(-0.4 425 298)" fill="#FAF1EC"/>
+          <rect x="300" y="336" width="250" height="40" rx="9" transform="rotate(0.3 425 356)" fill="#FAF1EC"/>
+          <rect x="300" y="394" width="250" height="40" rx="9" transform="rotate(-0.3 425 414)" fill="#E3C9BC"/>
+          <path d="M425 90 L425 100" marker-end="url(#m3aAr)"/>
+          <path d="M425 148 L425 158" marker-end="url(#m3aAr)"/>
+          <path d="M425 206 L425 216" marker-end="url(#m3aAr)"/>
+          <path d="M425 264 L425 274" marker-end="url(#m3aAr)"/>
+          <path d="M425 322 L425 332" marker-end="url(#m3aAr)"/>
+          <path d="M425 380 L425 390" marker-end="url(#m3aAr)"/>
+          <rect x="650" y="250" width="200" height="80" rx="10" transform="rotate(0.5 750 290)" fill="#E8B84A"/>
+          <path d="M556 182 L750 182 L750 244" marker-end="url(#m3aAr)"/>
+          <path d="M556 414 L750 414 L750 336" marker-end="url(#m3aAr)"/>
+        </g>
+
+        <text class="m3aC" x="314" y="70">getResolvedOptions(sys.argv, ...)</text>
+        <text class="m3aC" x="314" y="128">GlueContext(SparkContext())</text>
+        <text class="m3aC" x="314" y="186">job.init(args['JOB_NAME'], args)</text>
+        <text class="m3aC" x="314" y="244">create_dynamic_frame.from_options</text>
+        <text class="m3aC" x="314" y="302">apply_mapping(...)</text>
+        <text class="m3aC" x="314" y="360">write_dynamic_frame.from_options</text>
+        <text class="m3aC" x="314" y="418">job.commit()</text>
+
+        <text class="m3aL" x="30" y="63">1 · Read the parameters</text>
+        <text class="m3aS" x="30" y="79">job name, Raw path, Bronze path</text>
+        <text class="m3aL" x="30" y="121">2 · Start Glue on Spark</text>
+        <text class="m3aS" x="30" y="137">GlueContext wraps the SparkContext</text>
+        <text class="m3aL" x="30" y="179">3 · Open the job</text>
+        <text class="m3aS" x="30" y="195">fetches the latest bookmark state</text>
+        <text class="m3aL" x="30" y="237">4 · Read Raw into a DynamicFrame</text>
+        <text class="m3aS" x="30" y="253">transformation_ctx names this read</text>
+        <text class="m3aL" x="30" y="295">5 · Map the columns</text>
+        <text class="m3aS" x="30" y="311">source name and type to target</text>
+        <text class="m3aL" x="30" y="353">6 · Write Parquet to Bronze</text>
+        <text class="m3aS" x="30" y="369">partitioned by the load date</text>
+        <text class="m3aL" x="30" y="411">7 · Close the job</text>
+        <text class="m3aS" x="30" y="427">saves the new state in one step</text>
+
+        <text class="m3aS" x="570" y="160">job.init reads the state</text>
+        <text class="m3aL" x="664" y="278">Bookmark state</text>
+        <text class="m3aG" x="664" y="298">which Raw files this job</text>
+        <text class="m3aG" x="664" y="314">has already read</text>
+        <text class="m3aS" x="570" y="446">job.commit saves the state</text>
+
+        <text class="m3aN" x="30" y="476">Leave out step 3 or step 7 and the state never moves: the next run reads every file again.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - five of the seven steps move data; the other two, job.init and job.commit, are how the job remembers what it has done</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>The lines every Glue script has<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The skeleton below is the one in AWS's own bookmark sample script (AWS Glue Developer Guide, Using job bookmarks, read 2026-11-29). Everything a team writes goes between the sixth line and the last.</p>
+        <table class="clean">
+          <tr><th>Line</th><th>What it does</th></tr>
+          <tr><td><code>args = getResolvedOptions(sys.argv, ['JOB_NAME'])</code></td><td>Collects the named parameters the job was started with. You list the names you want; you get a dictionary back</td></tr>
+          <tr><td><code>sc = SparkContext()</code></td><td>Starts Spark, the engine underneath</td></tr>
+          <tr><td><code>glueContext = GlueContext(sc)</code></td><td>Wraps the Spark context and adds Glue's own readers and writers. Every read and write in the script goes through this object</td></tr>
+          <tr><td><code>spark = glueContext.spark_session</code></td><td>Hands you the plain Spark session, for when you want ordinary Spark code</td></tr>
+          <tr><td><code>job = Job(glueContext)</code></td><td>Creates the object that stands for this job run</td></tr>
+          <tr><td><code>job.init(args['JOB_NAME'], args)</code></td><td>Opens the run. This is the moment the job fetches its bookmark state (Part 3)</td></tr>
+          <tr><td><code>job.commit()</code></td><td>Closes the run and saves the new bookmark state</td></tr>
+        </table>
+        <p>The guide asks for <code>job.init</code> at the beginning of every script and <code>job.commit</code> at the end, and says of the pair: "Bookmarks won't work without calling them." A script can read and write perfectly well with both lines missing. It simply has no memory.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Job parameters<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>A script that has a bucket name typed into it can only ever do one thing. Job parameters are key-value pairs handed to the script as named arguments, so the same script can serve the dev and production lakes. Each key is written with two hyphens in front, such as <code>--raw_path</code>, and read inside the script with <code>getResolvedOptions</code> under the name without the hyphens. The guide's naming convention is underscores inside the name, not hyphens.</p>
+        <p>Arguments can be set in three places, and when they disagree the order is fixed: a job's non-overridable arguments win over the arguments given to one run, which win over the job's default arguments. Two cautions from the guide: job arguments may be written to logs, so a password never belongs in one, and <code>--JOB_NAME</code> is internal to Glue, so the script reads it but nobody sets it.</p>
+        <table class="clean">
+          <tr><th>Special parameter</th><th>What it controls</th></tr>
+          <tr><td><code>--job-bookmark-option</code></td><td>Whether the job remembers what it has already processed. Three values, in Part 3</td></tr>
+          <tr><td><code>--TempDir</code></td><td>An S3 path the job may use as a temporary directory</td></tr>
+          <tr><td><code>--enable-metrics</code></td><td>Turns on job metrics. It is a flag: its presence is the setting, and no value is passed with it</td></tr>
+          <tr><td><code>--datalake-formats</code></td><td>Loads support for table formats: <code>hudi</code>, <code>delta</code>, <code>iceberg</code>, comma separated; Glue 3.0 and later</td></tr>
+        </table>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Workers, DPU and what a run costs<span class="mini">4 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p><strong>The unit.</strong> Glue measures computing power in DPUs, data processing units. One DPU is 4 vCPUs and 16 GB of memory. You choose a worker type and a number of workers. A <code>G.1X</code> worker is 1 DPU; a <code>G.2X</code> worker is 2 DPUs (8 vCPUs, 32 GB). The job properties page recommends these two for most transforms, joins and queries. The pages read for this session do not state a minimum or a default number of workers, so no number is given here; the job definition later on this page uses 2 as an example size only.</p>
+        <p><strong>The version.</strong> A Glue version fixes which Spark and Python the script runs on. Fast-moving: this is the table as read on 2026-11-29.</p>
+        <table class="clean">
+          <tr><th>Glue version</th><th>Spark</th><th>Python</th></tr>
+          <tr><td>6.0 (the default for a new job with no version given)</td><td>4.1.1</td><td>3.13</td></tr>
+          <tr><td>5.1</td><td>3.5.6</td><td>3.11</td></tr>
+          <tr><td>5.0</td><td>3.5.4</td><td>3.11</td></tr>
+          <tr><td>4.0</td><td>3.3.0</td><td>3.10</td></tr>
+          <tr><td>3.0</td><td>3.1.1</td><td>3.7</td></tr>
+        </table>
+        <p><strong>The bill.</strong> A job is billed for DPUs multiplied by time, in increments of one second, with a 1-minute minimum on Glue 2.0 and later. The concepts page adds that startup and shutdown time are not charged. AWS's pricing page works one example: 6 DPUs for a quarter of an hour at $0.44 per DPU-hour comes to $0.66. That $0.44 is the rate AWS uses in its worked example, read 2026-11-29, with no Region stated; check the pricing page for yours. Third-party blogs report lower rates for Glue 6.0. That is reported and unconfirmed, and one more reason to check before quoting a figure to anyone.</p>
+        <p><strong>The guard.</strong> Every job has a timeout, the longest a run may consume resources before it is stopped. Left blank it defaults to 480 minutes on Glue 5.0 and later, and 2,880 minutes on Glue 4.0 and earlier; the maximum is 7 days. Eight hours of an idle, stuck job is still eight hours billed, so set the timeout near the run time you expect.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>AWS defines a job as three things, not one.</strong> The AWS Glue Developer Guide's concepts page (read 2026-11-29) describes a job as the business logic needed to do ETL work, made up of a transformation script, data sources and data targets. Reading a job therefore means reading three things: the script, where it reads, and where it writes. There is a fourth that the script never shows: the job runs as an IAM role, and the role decides which buckets it may touch. Roles belong to the AWS Foundation course that follows in this series.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers DynamicFrame, choice types and mappings</span>
+      <h2>A DynamicFrame does not need the schema first</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">In SQL a table has its column types before the first row goes in. A CSV file has no such thing: it is text, and the types are whatever the reader decides. Spark's usual table object, the DataFrame, wants one type per column before the data is loaded. Glue adds its own object, the DynamicFrame, built for sources that have not agreed on their types yet. Ironbark's order export has one: <code>item_value</code> is a number on most lines and the text "N/A" on a few.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 322" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="One column, item_value, holds 58.90, 239.90, the text N/A and 19.90. Read as a Spark DataFrame, the whole column often falls back to string. Read as a DynamicFrame, the column becomes a choice type, double or string, recorded per record. resolveChoice with cast:double then produces a typed column, and every row is still present.">
+        <defs>
+          <filter id="m3bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="59" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m3bAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m3bH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m3bL { font: 700 12px Inter, sans-serif; fill: #2B1D17; }
+          .m3bC { font: 700 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m3bS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m3bG { font: 400 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m3bA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m3bN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m3bA" x="30" y="28">ONE MIXED COLUMN, TWO WAYS TO READ IT (CONSTRUCTED VALUES)</text>
+
+        <g filter="url(#m3bSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="70" width="170" height="180" rx="10" transform="rotate(-0.4 115 160)" fill="#FFFFFF"/>
+          <rect x="290" y="50" width="230" height="84" rx="10" transform="rotate(0.4 405 92)" fill="#FAF1EC"/>
+          <rect x="290" y="182" width="230" height="84" rx="10" transform="rotate(-0.4 405 224)" fill="#FAF1EC"/>
+          <rect x="556" y="189" width="140" height="70" rx="10" transform="rotate(0.5 626 224)" fill="#E8B84A"/>
+          <rect x="722" y="189" width="130" height="70" rx="10" transform="rotate(-0.5 787 224)" fill="#E3C9BC"/>
+          <path d="M206 124 L284 96" marker-end="url(#m3bAr)"/>
+          <path d="M206 196 L284 222" marker-end="url(#m3bAr)"/>
+          <path d="M525 224 L552 224" marker-end="url(#m3bAr)"/>
+          <path d="M700 224 L718 224" marker-end="url(#m3bAr)"/>
+        </g>
+
+        <text class="m3bC" x="44" y="96">item_value</text>
+        <text class="m3bS" x="44" y="112">in the Raw CSV file</text>
+        <text class="m3bG" x="44" y="144">58.90</text>
+        <text class="m3bG" x="44" y="164">239.90</text>
+        <text class="m3bC" x="44" y="184">N/A</text>
+        <text class="m3bG" x="44" y="204">19.90</text>
+        <text class="m3bS" x="44" y="234">numbers, and one text</text>
+
+        <text class="m3bH" x="304" y="76">Spark DataFrame</text>
+        <text class="m3bC" x="304" y="96">item_value: string</text>
+        <text class="m3bS" x="304" y="116">often falls back to text</text>
+        <text class="m3bS" x="540" y="86">one type for the whole column:</text>
+        <text class="m3bS" x="540" y="102">the text is kept, the number type is lost</text>
+
+        <text class="m3bH" x="304" y="208">DynamicFrame</text>
+        <text class="m3bC" x="304" y="228">item_value: choice</text>
+        <text class="m3bS" x="304" y="248">double or string, per record</text>
+
+        <text class="m3bL" x="570" y="218">resolveChoice</text>
+        <text class="m3bG" x="570" y="238">cast:double</text>
+
+        <text class="m3bH" x="734" y="214">Typed column</text>
+        <text class="m3bS" style="fill:#2B1D17" x="734" y="232">item_value: double</text>
+        <text class="m3bS" style="fill:#2B1D17" x="734" y="248">every row kept</text>
+
+        <text class="m3bN" x="30" y="300">A choice type records the disagreement. resolveChoice settles it on purpose, in one named line.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - a DataFrame has to pick one type for the column up front; a DynamicFrame writes down that there were two and lets you decide later</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Self-describing records<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The DynamicFrame class page in the AWS Glue Developer Guide describes it as similar to a DataFrame, except that each record describes itself, so "no schema is required initially". Each record carries its own field names and types. Glue works out a schema for the whole frame on the fly, only when something asks for one.</p>
+        <p>The same page gives the reason. A DataFrame needs the schema before any data is loaded, and finding it by reading the source twice can be too expensive on a large dataset. When a column holds more than one type, Spark often gives up and reports the column as a string, keeping the original text.</p>
+        <p>A DynamicFrame does something more useful with the disagreement: it encodes it. The column gets a <em>choice</em> type (the page also calls it a union type) that lists the types actually seen. Nothing is thrown away and nothing is guessed. The script then has to say, in a line a reviewer can read, how the choice is settled.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Four ways to settle a mixed column<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The method is <code>resolveChoice</code>. It takes either <code>specs</code>, a list of (column, action) pairs for named columns, or <code>choice</code>, one action applied to every choice column; you may use only one of the two in a call.</p>
+        <table class="clean">
+          <tr><th>Action</th><th>What the class page says it does</th><th>For Ironbark's <code>item_value</code> (constructed)</th></tr>
+          <tr><td><code>cast:type</code></td><td>Attempts to cast every value to the type you name, for example <code>cast:double</code></td><td>One column of type double</td></tr>
+          <tr><td><code>make_cols</code></td><td>Turns each distinct type into its own column, named <code>columnName_type</code></td><td>Two columns: <code>item_value_double</code> and <code>item_value_string</code></td></tr>
+          <tr><td><code>make_struct</code></td><td>Keeps the ambiguity inside a struct that represents the data</td><td>One struct column holding both readings</td></tr>
+          <tr><td><code>project:type</code></td><td>Projects all the data to one of the possible types</td><td>One column of the type you pick</td></tr>
+        </table>
+        <p>Note the word "attempts" on the first row. The pages read for this session do not say what a value that cannot be cast, such as "N/A", turns into. Do not assume: test it on a file you know, and count the rows before and after. A fifth action, <code>match_catalog</code>, casts each choice to the type recorded for the table in the Glue Data Catalog; the catalog itself is in <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b3-the-glue-catalog.html">Learn AWS, deep dive 3</a>.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>apply_mapping, and moving to a DataFrame<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p><strong>apply_mapping</strong> renames and retypes columns in one step. Each mapping is a tuple of four: source column, source type, target column, target type. A script that AWS generates carries a line of this shape: <code>("col0", "string", "name", "string")</code>.</p>
+        <p>One sentence on the class page matters a great deal for Bronze: fields you do not list in the mapping are omitted from the new frame. A mapping is therefore also a filter. If the source adds a column next month and the mapping is not updated, that column quietly never reaches a layer whose promise is every column and every row. Either list every source column and check the count, or leave the mapping out of the Bronze job and do the renaming at the Silver gate.</p>
+        <p><strong>toDF and fromDF.</strong> A script can use both kinds of frame and convert between them. <code>toDF()</code> turns a DynamicFrame into a Spark DataFrame, which is where ordinary Spark functions and SQL live. <code>DynamicFrame.fromDF(dataframe, glue_ctx, name)</code> turns it back so Glue's writers and bookmarks can be used. The usual shape is: read as a DynamicFrame, settle the choices, convert for anything Spark does better, convert back to write.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>Why this suits Bronze.</strong> Bronze promises that every landed row is present, good or bad. A reader that records a type change, instead of dropping the odd rows or flattening the column without telling anyone, keeps that promise by design. The decision about what <code>item_value</code> should be is then made on purpose at the next gate, in session 4. The session 6 bench shows the division of labour on real counts: 24 junk lines land in Raw, Bronze keeps all 4,232 rows, and the type check at the Silver gate holds exactly those 24.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers job bookmarks and idempotency</span>
+      <h2>A bookmark is the job's memory</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">One word carries this part: idempotent. A job is idempotent when running it twice leaves the same result as running it once. Extract jobs get run twice all the time: a retry after a network error, an engineer pressing the button again to be safe, a schedule that overlaps. A job that appends what it reads is only idempotent if it knows what it has read before. In Glue that knowledge is called a job bookmark: state saved from one run, describing the data already processed, and read back by the next.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 312" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Two lanes over the same two nights. With the bookmark enabled, night 1 reads files A and B and job.commit saves the state; the bookmark state records that A and B are already read; night 2 reads only the new file C, and Bronze holds A, B and C once each. With the bookmark disabled, night 1 reads A and B and nothing is saved; no state is kept; night 2 reads A, B and C again, and Bronze holds A and B twice.">
+        <defs>
+          <filter id="m3cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="67" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m3cAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m3cH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m3cL { font: 700 12px Inter, sans-serif; fill: #2B1D17; }
+          .m3cC { font: 400 11px ui-monospace, Menlo, monospace; fill: #6B5549; }
+          .m3cS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m3cG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m3cA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m3cR { font: 800 11px Inter, sans-serif; fill: #991B1B; }
+          .m3cN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m3cA" x="200" y="28">NIGHT 1 · A AND B LAND</text>
+        <text class="m3cA" x="430" y="28">REMEMBERED</text>
+        <text class="m3cA" x="630" y="28">NIGHT 2 · C LANDS</text>
+
+        <g filter="url(#m3cSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="200" y="52" width="200" height="80" rx="10" transform="rotate(-0.4 300 92)" fill="#FAF1EC"/>
+          <rect x="430" y="52" width="170" height="80" rx="10" transform="rotate(0.5 515 92)" fill="#E8B84A"/>
+          <rect x="630" y="52" width="220" height="80" rx="10" transform="rotate(-0.3 740 92)" fill="#FAF1EC"/>
+          <path d="M405 92 L426 92" marker-end="url(#m3cAr)"/>
+          <path d="M605 92 L626 92" marker-end="url(#m3cAr)"/>
+
+          <rect x="200" y="172" width="200" height="80" rx="10" transform="rotate(0.4 300 212)" fill="#FAF1EC"/>
+          <rect x="430" y="172" width="170" height="80" rx="10" transform="rotate(-0.5 515 212)" fill="#FFFFFF" stroke-dasharray="6 5"/>
+          <rect x="630" y="172" width="220" height="80" rx="10" transform="rotate(0.3 740 212)" fill="#FEF2F2"/>
+          <path d="M405 212 L426 212" marker-end="url(#m3cAr)"/>
+          <path d="M605 212 L626 212" marker-end="url(#m3cAr)"/>
+        </g>
+
+        <text class="m3cH" x="30" y="84">Bookmark enabled</text>
+        <text class="m3cC" x="30" y="102">job-bookmark-enable</text>
+        <text class="m3cL" x="214" y="84">reads files A and B</text>
+        <text class="m3cS" x="214" y="104">job.commit saves the state</text>
+        <text class="m3cL" x="444" y="84">Bookmark state</text>
+        <text class="m3cG" x="444" y="104">A and B already read</text>
+        <text class="m3cL" x="644" y="84">reads only file C</text>
+        <text class="m3cS" x="644" y="104">Bronze: A, B, C, once each</text>
+
+        <text class="m3cH" x="30" y="204">Bookmark disabled</text>
+        <text class="m3cC" x="30" y="222">job-bookmark-disable</text>
+        <text class="m3cL" x="214" y="204">reads files A and B</text>
+        <text class="m3cS" x="214" y="224">run ends, nothing is saved</text>
+        <text class="m3cL" x="444" y="204">No state kept</text>
+        <text class="m3cS" x="444" y="224">Disable is the default</text>
+        <text class="m3cL" x="644" y="204">reads A, B and C again</text>
+        <text class="m3cR" x="644" y="224">Bronze holds A and B twice</text>
+
+        <text class="m3cN" x="30" y="290">Same script, same files. The only difference is whether the job remembered what it had already read.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - with a bookmark, night 2 reads one new file; without one it reads all three, and Bronze counts two of them twice</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Three settings, and the default is Disable<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The setting is the job parameter <code>--job-bookmark-option</code>. The console shows it as Enable, Disable or Pause.</p>
+        <table class="clean">
+          <tr><th>Exact value</th><th>What the job does</th></tr>
+          <tr><td><code>job-bookmark-enable</code></td><td>Keeps track of what was processed. Each run handles only the data that is new since the last checkpoint</td></tr>
+          <tr><td><code>job-bookmark-disable</code></td><td>Always processes the entire dataset. The guide is blunt about the consequence: managing the output of earlier runs is then your responsibility</td></tr>
+          <tr><td><code>job-bookmark-pause</code></td><td>Processes the data that is new since the last successful run, without moving the bookmark. Useful for a test run that should not change what the next real run sees</td></tr>
+        </table>
+        <p>The fact to remember: in the console, Disable is the default (AWS Glue Developer Guide, Tracking processed data using job bookmarks, read 2026-11-29). A new job does not remember anything until somebody turns the bookmark on. A job copied from a tutorial, scheduled nightly and left at its defaults reloads the whole of Raw every night.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>What makes a bookmark work<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Turning the option on is necessary and not sufficient. Three things in the script have to be right as well.</p>
+        <ul>
+          <li><strong><code>transformation_ctx</code> on the read.</strong> It is a unique string you give to a read, a transform or a write. Glue uses it as the key under which that step's state is stored. A read with no <code>transformation_ctx</code> has no bookmark, whatever the job option says.</li>
+          <li><strong><code>job.init</code> at the start.</strong> This is when the script fetches its state, and it always gets the latest version.</li>
+          <li><strong><code>job.commit</code> at the end.</strong> This is when the state is saved, all of it in one atomic step. A run that fails before this line leaves the bookmark where it was.</li>
+        </ul>
+        <p><strong>How it decides what is new, for S3 sources.</strong> Glue checks each object's last modified time, not its file name, and uses a timestamp to filter the new files. Two consequences. A new file with an old-looking name is still read. And a file that is modified after it was loaded is read again, in full, on the next run. This is one more reason Raw must never be edited: an overwrite in Raw becomes a second copy in Bronze. For S3 sources bookmarks cover JSON, CSV, Apache Avro, XML, Parquet and ORC on Glue 1.0 and later.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>What a bookmark does not do<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <ul>
+          <li><strong>It never cleans the target.</strong> The tracking page says it in eight words: "Only source files are tracked with job bookmarks". Glue does not know or care what is already sitting in Bronze.</li>
+          <li><strong>A reset makes the next run reprocess everything.</strong> <code>aws glue reset-job-bookmark --job-name ...</code> clears the state for every step of the job. The next run reads all of Raw, and because the target was not cleaned, Bronze now holds everything twice. A reset is half of a reload; emptying the target prefix is the other half, and it is yours to do.</li>
+          <li><strong>Concurrent runs are not supported.</strong> The troubleshooting page says two runs of one job at the same time make the commit fail, and its fix is to keep the job's maximum concurrency at 1, which is the default.</li>
+          <li><strong>For JDBC sources, new rows are tracked and updated rows are not.</strong> JDBC is the standard way to read a database table directly. Glue follows a key column that only goes up or only goes down. A row whose status changed keeps its key, so the bookmark does not see it.</li>
+          <li><strong>Renaming breaks the memory.</strong> Changing a <code>transformation_ctx</code>, or pointing the read at a different source, may make the earlier bookmark invalid.</li>
+          <li><strong>Python shell jobs cannot use bookmarks.</strong> A Python shell job is the small, single-machine job type with no Spark; bookmarks belong to Spark jobs.</li>
+        </ul>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Idempotent by bookmark, or by key<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>A bookmark is one way to make a rerun harmless: do not read the same data twice. There is a second way, one layer later: read it twice if you must, and let a business key collapse the copies. Silver does that with <code>order_id</code> in session 4.</p>
+        <p>The session 6 bench has a button that breaks the Bronze job on purpose, rerunning it with bookmarks off. The numbers it prints are computed, not constructed:</p>
+        <table class="clean">
+          <tr><th>After the rerun with bookmarks off</th><th>Result on the bench</th></tr>
+          <tr><td>Bronze</td><td>8,464 rows for 4,232 landed: every row twice</td></tr>
+          <tr><td>Gold, where nothing downstream has a key</td><td>Exactly doubled: 8,044 orders placed</td></tr>
+          <tr><td>Gold, where Silver dedupes on a key</td><td>Does not move: the key absorbs the second copy</td></tr>
+        </table>
+        <p>Neither protection replaces the other. A bookmark keeps Bronze honest, so that Bronze still equals what landed and its row count still means something. A key keeps Gold honest on the day the bookmark is reset, renamed or switched off by mistake. Use both, and know which one saved you.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>The failure with no error message.</strong> The AWS Glue Developer Guide's troubleshooting page (read 2026-11-29) has an entry for a script that never calls <code>job.commit</code>. Its description: the job reprocesses the files it has already processed along with the new ones, and the target data store ends up holding redundant data. Nothing in that entry describes an error being raised. The symptom is duplicate rows, and a run that reports success tells you nothing about them. Only a count against what landed does.</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Read the script, then predict the rerun</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">Ironbark Freight's order export lands in Raw every night (Constructed Ironbark Freight example). One Glue job turns it into Bronze. You will read that job's script, say what five of its lines promise, read the job definition that decides how it runs, and then predict what a second run does before you press the button. The figure shows the answer you are about to earn: the counts in it are the ones the exercise prints.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 354" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bar chart of row counts. Landed in Raw: 122 rows in 6 batches. Bookmark enabled, Bronze after run 1: 122. Bookmark enabled, Bronze after run 2: 122, because the second run read 0 batches. Bookmark disabled, Bronze after run 1: 122. Bookmark disabled, Bronze after run 2: 244, which is 122 rows loaded more than once.">
+        <defs>
+          <filter id="m3dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="71" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="m3dHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#986852" stroke-width="1" opacity=".5"/></pattern>
+        </defs>
+        <style>
+          .m3dH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m3dS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m3dA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m3dR { font: 800 11px Inter, sans-serif; fill: #991B1B; }
+          .m3dN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+          .m3dV { font: 800 20px Inter, sans-serif; fill: #5C3626; }
+        </style>
+
+        <text class="m3dA" x="30" y="28">ROWS IN BRONZE AFTER EACH RUN, AGAINST 122 ROWS LANDED</text>
+
+        <g filter="url(#m3dSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="250" y="48" width="240" height="30" rx="6" transform="rotate(-0.3 370 63)" fill="url(#m3dHc)"/>
+          <rect x="250" y="98" width="240" height="30" rx="6" transform="rotate(0.3 370 113)" fill="#FAF1EC"/>
+          <rect x="250" y="148" width="240" height="30" rx="6" transform="rotate(-0.3 370 163)" fill="#E8B84A"/>
+          <rect x="250" y="198" width="240" height="30" rx="6" transform="rotate(0.3 370 213)" fill="#FAF1EC"/>
+          <rect x="250" y="248" width="480" height="30" rx="6" transform="rotate(-0.2 490 263)" fill="#FEF2F2"/>
+        </g>
+
+        <text class="m3dH" x="30" y="62">Landed in Raw</text>
+        <text class="m3dS" x="30" y="77">6 batches</text>
+        <text class="m3dV" x="504" y="71">122</text>
+
+        <text class="m3dH" x="30" y="112">Enabled · after run 1</text>
+        <text class="m3dS" x="30" y="127">rows in Bronze</text>
+        <text class="m3dV" x="504" y="121">122</text>
+
+        <text class="m3dH" x="30" y="162">Enabled · after run 2</text>
+        <text class="m3dS" x="30" y="177">rows in Bronze</text>
+        <text class="m3dV" x="504" y="171">122</text>
+        <text class="m3dS" x="560" y="168">the second run read 0 batches, 0 rows</text>
+
+        <text class="m3dH" x="30" y="212">Disabled · after run 1</text>
+        <text class="m3dS" x="30" y="227">rows in Bronze</text>
+        <text class="m3dV" x="504" y="221">122</text>
+
+        <text class="m3dH" x="30" y="262">Disabled · after run 2</text>
+        <text class="m3dS" x="30" y="277">rows in Bronze</text>
+        <text class="m3dV" x="744" y="271">244</text>
+        <text class="m3dR" x="250" y="300">122 rows loaded more than once</text>
+
+        <text class="m3dN" x="30" y="332">Counts computed on the page's sample: public Olist orders standing in for Ironbark Freight.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - after one run the two settings look identical; the second run is the only place the difference shows</figcaption>
+    </figure>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Read the script top to bottom.</strong> You are not running this; read it for its seven steps and match each to the first figure on this page. The two custom parameters carry the Raw prefix and the Bronze path. The write splits the output into one prefix per load date; how that layout works is in <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b1-s3-layout-and-parquet.html">Learn AWS, deep dive 1</a>.</p>
+        <div class="prompt-box good"><span class="label">★ Step 1 · bronze_orders_extract.py (constructed, not run against AWS)</span>import sys
+from awsglue.utils import getResolvedOptions
+from awsglue.context import GlueContext
+from awsglue.job import Job
+from pyspark.context import SparkContext
+
+args = getResolvedOptions(sys.argv, ['JOB_NAME', 'raw_path', 'bronze_path'])
+
+sc = SparkContext()
+glueContext = GlueContext(sc)
+job = Job(glueContext)
+job.init(args['JOB_NAME'], args)
+
+raw = glueContext.create_dynamic_frame.from_options(
+    connection_type="s3",
+    connection_options={"paths": [args['raw_path']]},
+    format="csv",
+    transformation_ctx="read_raw_orders")
+
+kept = raw.resolveChoice(choice="make_cols", transformation_ctx="keep_both_types")
+
+# Load metadata: add source_file and ingest_date to every row here
+# (a short toDF / fromDF round trip, left out to keep the read short).
+stamped = kept
+
+glueContext.write_dynamic_frame.from_options(
+    frame=stamped,
+    connection_type="s3",
+    connection_options={"path": args['bronze_path'], "partitionKeys": ["ingest_date"]},
+    format="parquet",
+    transformation_ctx="write_bronze_orders")
+
+job.commit()</div>
+      </div>
+      <div class="step">
+        <p><strong>Say what five lines promise.</strong> Cover the right-hand side and try each one yourself first. Notice what is absent: no filter, no dedupe, no cast to a single type. Bronze takes every row, and <code>make_cols</code> keeps both readings of a mixed column so that Silver can decide.</p>
+        <div class="prompt-box good"><span class="label">★ Step 2 · five lines, five promises (constructed)</span>job.init(args['JOB_NAME'], args)
+    -&gt; I start from the latest saved state, so I know what earlier runs read.
+
+transformation_ctx="read_raw_orders"
+    -&gt; This read has a name, so its progress through Raw can be stored and found.
+
+raw.resolveChoice(choice="make_cols", ...)
+    -&gt; A column with two types becomes two columns. No row and no value is dropped.
+
+"partitionKeys": ["ingest_date"]
+    -&gt; Bronze is laid out by the day I loaded the rows, not by a business date.
+
+job.commit()
+    -&gt; Only now is the state saved. If I fail before this line, the next run
+       reads the same files again, as if this run had not happened.</div>
+      </div>
+      <div class="step">
+        <p><strong>Read the job definition.</strong> The script says what to do; the job definition says how it runs. You are not running this; read it for four things: the role the job runs as, the worker size, the retry count, and the one default argument that gives the job a memory. The worker count of 2 is an example size, not a minimum taken from the AWS documentation.</p>
+        <div class="prompt-box good"><span class="label">★ Step 3 · the job definition as a command (illustrative, not run against AWS)</span>aws glue create-job \
+  --name ironbark-bronze-orders-extract \
+  --role arn:aws:iam::111122223333:role/ironbark-glue-bronze-dev \
+  --command '{"Name":"glueetl","ScriptLocation":"s3://ironbark-scripts-apsoutheast1-111122223333-dev/bronze_orders_extract.py"}' \
+  --glue-version 6.0 \
+  --worker-type G.1X --number-of-workers 2 \
+  --max-retries 1 \
+  --timeout 60 \
+  --default-arguments '{"--job-bookmark-option":"job-bookmark-enable",
+      "--raw_path":"s3://ironbark-raw-apsoutheast1-111122223333-dev/redshift/orders/",
+      "--bronze_path":"s3://ironbark-bronze-apsoutheast1-111122223333-dev/orders/"}'
+
+glueetl                 the job command name for a Spark ETL script
+G.1X by 2 workers       2 DPUs while the job runs (example size)
+job-bookmark-enable     without this line the job runs with the default: Disable</div>
+      </div>
+      <div class="step">
+        <p><strong>Predict, then test.</strong> The exercise below starts with 6 batches landed in Raw, 122 rows. Before each press, write down the number you expect in Bronze. First, with the bookmark enabled, press "Run the Bronze job" twice: you should see 122, then still 122, because the second run reads 0 batches. Press "Start again", switch the bookmark to disabled, and run twice: 122, then 244, with the message "122 rows loaded more than once". Last, press "Start again", leave the bookmark enabled, run once, land the next month's batch (93 rows) and run again: that run reads 1 batch, 93 rows, and nothing else.</p>
+        <div class="mdl-bench" data-mode="rerun"></div>
+      </div>
+      <div class="step">
+        <p><strong>Write the Bronze check.</strong> The exercise told you something was wrong by comparing two numbers. A real job needs the same comparison written down and run after every load: the rows in Bronze for a batch must equal the total in that batch's landing manifest from session 2.</p>
+        <div class="prompt-box good"><span class="label">★ Step 5 · Ironbark Freight's Bronze check (constructed, not run against AWS)</span>CHECK    bronze_orders_row_count
+FOR      each batch loaded by this run
+LEFT     rows in Bronze where source batch = the batch
+RIGHT    total_rows in the batch's landing manifest
+
+LEFT = RIGHT   pass: every landed row is in Bronze, once
+LEFT &gt; RIGHT   hold: rows loaded more than once (a rerun without memory)
+LEFT &lt; RIGHT   hold: landed rows not loaded (a mapping or a read dropped them)
+
+On hold: do not start the Silver job. Tell the owner of the Bronze job.</div>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>A retry is a rerun.</strong> The job definition above allows one retry. If the first attempt writes half of Bronze and then fails before <code>job.commit</code>, the retry starts from the old state and writes those rows again. Set the retry count knowing whether the job is idempotent, and if you are not sure, set it to 0 and let a person look first.</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>Before session 4</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>Find the default.</strong> Take a job definition you can see at work, or imagine one created with every setting left alone. Write down its bookmark setting, and one sentence on what a retry would do to its target.</li>
+      <li><strong>List which of your loads are idempotent.</strong> For each regular load you know, write "safe to run twice" or "not safe", and what makes it so: a memory of what was read, a key that collapses copies, or a target that is emptied first.</li>
+      <li><strong>Write the row-count check for one load.</strong> Name the two numbers, where each comes from, and who is told when they differ.</li>
+      <li><strong>Name the <code>transformation_ctx</code> values in tonight's script.</strong> There are three. For each, say what breaks if someone renames it during a tidy-up.</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 3 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="2">
+      <p class="qtext">1 · A colleague creates a new Glue job and changes no settings. What is its job bookmark option?</p>
+      <button class="qopt" type="button">A · Enable: Glue tracks processed data unless told not to</button>
+      <button class="qopt" type="button">B · Pause: it waits for the first successful run</button>
+      <button class="qopt" type="button">C · Disable: the job processes the entire dataset on every run until someone enables the bookmark</button>
+      <button class="qopt" type="button">D · It depends on the worker type</button>
+      <p class="qwhy">Disable is the default. A job left at its defaults and run nightly reloads everything in its source every night.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="0">
+      <p class="qtext">2 · Bronze already holds last month's rows. Someone resets the job's bookmark and runs the job. What happens to the rows already in Bronze?</p>
+      <button class="qopt" type="button">A · Nothing: they stay, and the run adds every source row again, because bookmarks track sources and never clean the target</button>
+      <button class="qopt" type="button">B · The reset deletes them, so the reload is clean</button>
+      <button class="qopt" type="button">C · Glue replaces each old row with its new copy</button>
+      <button class="qopt" type="button">D · The job refuses to run until Bronze is empty</button>
+      <p class="qwhy">A reset only clears the memory of what was read. Emptying the target before a full reload is your job, not Glue's.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">3 · A column holds numbers on most rows and the text "N/A" on a few. What does a DynamicFrame do with it?</p>
+      <button class="qopt" type="button">A · Drops the rows that do not match the first type it saw</button>
+      <button class="qopt" type="button">B · Stops the job with a schema error</button>
+      <button class="qopt" type="button">C · Replaces the text values with zero</button>
+      <button class="qopt" type="button">D · Records both types as a choice type and leaves it to resolveChoice to settle</button>
+      <p class="qwhy">The inconsistency is encoded, not hidden. The script then names the action, such as cast or make_cols, in a line a reviewer can read.</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS Glue Developer Guide: concepts, job properties, job parameters</span><span class="note">Job and script definitions, the script skeleton, argument precedence, special parameters, DPU and worker sizes, Glue versions table, timeout defaults; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS Glue Developer Guide: DynamicFrame and GlueContext class pages</span><span class="note">Self-describing records, choice type, resolveChoice actions, apply_mapping, toDF and fromDF, the read and write methods; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS Glue Developer Guide: job bookmarks (tracking page, using page, troubleshooting)</span><span class="note">Three options with Disable as the default, transformation_ctx, job.init and job.commit, last modified time, sources only, reset, concurrency and JDBC caveats; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">AWS Glue pricing page</span><span class="note">Per-second billing and the 1-minute minimum read 2026-11-29; the $0.44 per DPU-hour figure is the worked-example rate only, with no Region stated. Lower Glue 6.0 rates are reported by third parties and unconfirmed</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">Worker counts and per-state meanings</span><span class="note">Minimum and default numbers of workers, and what each job run state means, were not stated in the pages read; neither is taught here. What an uncastable value becomes under cast is also not stated</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; its script, job definition and row-count check are invented for teaching, and the script was not run against AWS. Rerun counts are computed in the page on a public sample</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 3 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>Job anatomy</b><span>Read parameters, GlueContext, job.init, read, transform, write, job.commit. A job is a script plus sources and targets, run on Spark.</span></div>
+      <div class="cheat-item"><b>Parameters</b><span>Keys start with two hyphens; read with getResolvedOptions. Non-overridable beats run beats default. Never a secret: arguments may be logged.</span></div>
+      <div class="cheat-item"><b>DynamicFrame</b><span>No schema needed first. A column with two types becomes a choice; resolveChoice settles it. Unlisted fields in apply_mapping are omitted.</span></div>
+      <div class="cheat-item"><b>Bookmark settings</b><span>job-bookmark-enable, job-bookmark-disable, job-bookmark-pause. The default is Disable.</span></div>
+      <div class="cheat-item"><b>What a bookmark needs</b><span>transformation_ctx on the read, job.init first, job.commit last. S3 sources go by last modified time. Sources only: the target is never cleaned.</span></div>
+      <div class="cheat-item"><b>Idempotent</b><span>Twice gives the same result as once. Get there with a bookmark, a dedupe key downstream, or both. Check it with a row count.</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Next session</span>
+    <p>Bronze took every row and decided nothing. Session 4 is Silver, where the deciding happens: types are cast, duplicates collapse to one row per key, and rules decide what is promoted and what is held, with the rule's name beside every held row.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 3 of 6 · learn-medallion-lake-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="02-raw-land-it-untouched.html">← Prev: Raw: land it untouched</a> &nbsp;·&nbsp; <a href="04-silver-clean-conform-dedupe.html">Next: Silver: clean, conform, dedupe →</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/mdl-sample.js?v=1"></script>
+<script src="../assets/mdl-live.js?v=1"></script>
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>
