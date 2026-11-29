@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!-- social:start -->
+<meta name="description" content="Session 1 of 6. A medallion lake is four S3 layers, Raw, Bronze, Silver and Gold, each making a promise the next one relies on: what each layer guarantees, what may not cross a gate, why layers beat one big folder, and where the name comes from.">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Learn with Phoebe">
+<meta property="og:title" content="Four layers, four promises - learn medallion lake aws with phoebe">
+<meta property="og:description" content="Session 1 of 6. Raw, Bronze, Silver, Gold: what each layer promises, the gate between each pair, and twelve files sorted into the layer each has earned.">
+<meta property="og:url" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/courses/01-four-layers-four-promises.html">
+<meta property="og:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Four layers, four promises - learn medallion lake aws with phoebe">
+<meta name="twitter:description" content="Session 1 of 6. For each row: which layer has it earned, and what check proves it?">
+<meta name="twitter:image" content="https://phoebefu6.github.io/learn-medallion-lake-aws-with-phoebe/assets/og-cover.png">
+<!-- social:end -->
+<title>Session 1 · Four layers, four promises - learn medallion lake aws with phoebe</title>
+<link rel="stylesheet" href="../assets/style.css?v=2">
+</head>
+<body>
+
+<div class="toolbar">
+  <div class="wrap">
+    <span class="crumb"><a href="../index.html">learn-medallion-lake-aws-with-phoebe</a> / Session 1 of 6</span>
+    <button class="btn" id="toggle-all" type="button">Expand all</button>
+    <button class="btn primary" id="zoom-toggle" type="button">Projector zoom: off</button>
+  </div>
+</div>
+
+<header class="masthead">
+  <div class="wrap">
+    <div class="eyebrow">Learn Medallion Lake on AWS with Phoebe · Session 1 of 6</div>
+    <h1>Four layers, four <span class="accent">promises</span></h1>
+    <p class="sub">A data lake starts as a bucket and a habit of dropping files into it. A year later nobody can say which file a number came from, or whether it is safe to rerun last night's job. A medallion lake answers that with four layers on Amazon S3, each making one promise the next layer relies on. Tonight we learn the four promises, the gate between each pair, and how to tell which layer a file has earned.</p>
+    <div class="chip-row">
+      <span class="chip level">🟢 Foundations</span>
+      <span class="chip audience">Data leaders and analysts who know SQL and what S3 is</span>
+      <span class="chip audience">No AWS account needed: everything runs on the page</span>
+      <span class="chip time">45 min</span>
+    </div>
+    <div class="agenda">
+      <span class="a1" style="flex:1">0-3 · Welcome</span>
+      <span class="a2" style="flex:4">3-18 · Promises, reasons, names</span>
+      <span class="a3" style="flex:5">18-40 · Build-along: sort twelve files</span>
+      <span class="a4" style="flex:1">40-45 · Q&amp;A</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="intro">
+    <div class="section-kicker">
+      <span class="klabel">Part 0</span>
+      <h2>Where we start</h2>
+    </div>
+    <p class="lede">One question runs through all six sessions: for each row, which layer has it earned, and what check proves it? We carry one running case the whole way, the Constructed Ironbark Freight example: a regional parcel carrier whose order and shipment records sit in an Amazon Redshift warehouse and are exported into an S3 lake. The company, its buckets and its files are invented. The AWS behaviour is real, read from the AWS documentation on 2026-11-29. You do not need an AWS account: every console and command-line step is a walkthrough you read here, every output block is labelled illustrative, and the exercises run in this page.</p>
+
+    <div class="legend">
+      <span class="pill">🎫 Clear all three quiz questions to stamp your passport</span>
+      <span class="pill">Live = presented in the 45 minutes</span>
+      <span class="pill">Self-study = the full depth, after class</span>
+      <span class="pill">★ Build-along = do it yourself, in the page</span>
+    </div>
+
+    <div class="callout win">
+      <p><strong>★ What you walk out with tonight.</strong> Ironbark Freight's layer promise sheet: one line per layer saying what it guarantees and which check lets a row in, plus twelve files sorted into the layer each has earned. Sessions 2 to 5 build one layer each, and session 6 runs real rows through all three gates on a bench.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-1">
+    <div class="section-kicker">
+      <span class="klabel">Part 1 · covers what Raw, Bronze, Silver and Gold each guarantee</span>
+      <h2>Four promises, three gates</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">A layer is not a folder name. It is a promise about every row inside it. Raw promises the bytes are exactly what the source sent. Bronze promises every landed row is there, once, in a format you can query. Silver promises one typed row per business key, with every rule passed. Gold promises tables that people can build on: a published schema, a freshness and an owner. Between each pair of layers sits a gate, and a gate is a check that a job runs before it lets a row move right.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Four layers left to right with a gate between each pair. Raw holds bytes exactly as they arrived. Gate 1 checks every landed row is loaded exactly once. Bronze holds every landed row in a queryable format with its source file recorded. Gate 2 checks types cast, one row per key and rules passed. Silver holds one typed row per key with failures held in quarantine. Gate 3 checks months are complete and the schema is as published. Gold holds tables people query, with a schema, a freshness and an owner.">
+        <defs>
+          <filter id="m1aSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="11" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <marker id="m1aAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m1aH { font: 800 13px Inter, sans-serif; fill: #2B1D17; }
+          .m1aL { font: 600 12px Inter, sans-serif; fill: #2B1D17; }
+          .m1aS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m1aG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m1aA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m1aN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m1aA" x="30" y="28">FOUR LAYERS, THREE GATES</text>
+
+        <g filter="url(#m1aSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="50" width="170" height="128" rx="12" transform="rotate(-0.5 115 114)" fill="#FAF1EC"/>
+          <rect x="250" y="50" width="170" height="128" rx="12" transform="rotate(0.4 335 114)" fill="#FAF1EC"/>
+          <rect x="470" y="50" width="170" height="128" rx="12" transform="rotate(-0.4 555 114)" fill="#FAF1EC"/>
+          <rect x="690" y="50" width="170" height="128" rx="12" transform="rotate(0.5 775 114)" fill="#FAF1EC"/>
+          <path d="M204 114 L246 114" marker-end="url(#m1aAr)"/>
+          <path d="M424 114 L466 114" marker-end="url(#m1aAr)"/>
+          <path d="M644 114 L686 114" marker-end="url(#m1aAr)"/>
+          <path d="M225 118 L225 216"/>
+          <path d="M445 118 L445 216"/>
+          <path d="M665 118 L665 216"/>
+          <rect x="125" y="218" width="200" height="62" rx="10" transform="rotate(0.5 225 249)" fill="#E8B84A"/>
+          <rect x="345" y="218" width="200" height="62" rx="10" transform="rotate(-0.5 445 249)" fill="#E8B84A"/>
+          <rect x="565" y="218" width="200" height="62" rx="10" transform="rotate(0.4 665 249)" fill="#E8B84A"/>
+        </g>
+
+        <text class="m1aH" x="46" y="76">Raw</text>
+        <text class="m1aS" x="46" y="98">bytes exactly as they</text>
+        <text class="m1aS" x="46" y="114">arrived, never edited</text>
+        <text class="m1aL" x="46" y="160">csv.gz, json</text>
+
+        <text class="m1aH" x="266" y="76">Bronze</text>
+        <text class="m1aS" x="266" y="98">every landed row,</text>
+        <text class="m1aS" x="266" y="114">queryable, with its</text>
+        <text class="m1aS" x="266" y="130">source file recorded</text>
+        <text class="m1aL" x="266" y="160">Parquet, all rows</text>
+
+        <text class="m1aH" x="486" y="76">Silver</text>
+        <text class="m1aS" x="486" y="98">one typed row per key,</text>
+        <text class="m1aS" x="486" y="114">rules passed, failures</text>
+        <text class="m1aS" x="486" y="130">held in quarantine</text>
+        <text class="m1aL" x="486" y="160">Parquet, one per key</text>
+
+        <text class="m1aH" x="706" y="76">Gold</text>
+        <text class="m1aS" x="706" y="98">tables people query:</text>
+        <text class="m1aS" x="706" y="114">a schema, a freshness</text>
+        <text class="m1aS" x="706" y="130">and an owner</text>
+        <text class="m1aL" x="706" y="160">Parquet, aggregated</text>
+
+        <text class="m1aL" x="139" y="242">Gate 1 · extract</text>
+        <text class="m1aG" x="139" y="260">every landed row, loaded once</text>
+        <text class="m1aL" x="359" y="242">Gate 2 · clean</text>
+        <text class="m1aG" x="359" y="260">types, one row per key, rules</text>
+        <text class="m1aL" x="579" y="242">Gate 3 · publish</text>
+        <text class="m1aG" x="579" y="260">complete months, known schema</text>
+
+        <text class="m1aN" x="30" y="318">A row moves right only when the gate's check passes. A row that fails waits in quarantine, with the rule's name.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - each layer is a promise, and each gate is the check that lets the next layer rely on it</figcaption>
+    </figure>
+
+    <details class="card" open>
+      <summary><span class="mode live">Live</span>What each layer promises<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Layer</th><th>The promise</th><th>Ironbark Freight example (constructed)</th></tr>
+          <tr><td><strong>Raw</strong></td><td>The bytes are exactly what the source sent, and nobody edits them afterwards</td><td>Last night's Redshift export of the orders table, as gzipped CSV, with a manifest listing each file</td></tr>
+          <tr><td><strong>Bronze</strong></td><td>Every landed row is here exactly once, in a columnar format, with the file it came from and when it was loaded</td><td>The same order rows as Parquet, plus <code>source_file</code> and <code>ingest_date</code> columns</td></tr>
+          <tr><td><strong>Silver</strong></td><td>One row per business key, types cast, rules passed; rows that failed are kept in quarantine with the rule that held them</td><td>One row per <code>order_id</code>, dates as dates, the latest status only</td></tr>
+          <tr><td><strong>Gold</strong></td><td>A table someone depends on: a schema that is written down, a freshness that is stated, an owner who answers for it</td><td>Daily delivered orders and late rate per depot, refreshed by 06:00, owned by the operations analytics lead</td></tr>
+        </table>
+        <p>Read the promises again and notice what moves. Raw is about <em>fidelity</em>. Bronze is about <em>completeness</em>. Silver is about <em>correctness</em>. Gold is about <em>usefulness</em>. One layer cannot hold all four at once, because the first requires that nothing changes and the last requires that almost everything does.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>What may not cross a gate<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Gate</th><th>The job that runs it</th><th>Stopped at the gate</th></tr>
+          <tr><td>Raw to Bronze</td><td>An AWS Glue extract job (session 3)</td><td>A file loaded a second time. Nothing else: Bronze takes every row, good or bad</td></tr>
+          <tr><td>Bronze to Silver</td><td>A Glue transform job with data quality rules (session 4)</td><td>A date that is not a date, a second copy of an order, a delivered order with no delivery date</td></tr>
+          <tr><td>Silver to Gold</td><td>A Glue aggregate job, started by a trigger (sessions 5 and 6)</td><td>A month that is still missing late rows, a column the published schema does not list</td></tr>
+        </table>
+        <p>The first gate is deliberately generous. Bronze that drops a bad row has destroyed the evidence that the source sent one. The strict gate is the second, and what it refuses is not deleted: it is set aside with a reason.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Quarantine is part of the layer<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>A gate has two exits. Rows that pass are promoted. Rows that fail go to a quarantine location, a prefix beside the layer that refused them, with one extra column: the name of the rule. A row that is silently dropped makes a Gold number wrong with no trace. A row in quarantine makes the same Gold number short by a known amount, and gives the source team a list to fix. Session 4 builds Ironbark's quarantine with AWS Glue Data Quality, whose own overview describes finding the exact failing records so you can quarantine and fix them.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>AWS's own guidance separates layers physically.</strong> The AWS Prescriptive Guidance guide on naming data lake buckets recommends at least three data layers, each in its own S3 bucket, and it is reported to give the reason plainly: archiving, versioning, access and encryption needs differ by layer. Its raw bucket keeps the original file format and has versioning switched on; its later layers hold Parquet. (Layer names read at source in the German edition on 2026-11-29; the English pages were unavailable that day, so the reasons are reported, not quoted.)</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-2">
+    <div class="section-kicker">
+      <span class="klabel">Part 2 · covers why layers beat one big folder</span>
+      <h2>A wrong number needs a path back</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">Layers cost storage and jobs, so they need to buy something. They buy three things: you can replay, because the original bytes are still there; you can assign blame, because each layer records where its rows came from; and you can set different rules per layer for who reads, how long it is kept and what it costs. The test is simple. When a dashboard number is wrong, can you walk from the number back to a file?</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 312" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Two lanes. In one big folder, exports, cleaned copies, a hand-fixed file and a report extract sit side by side, and when a number is wrong nothing records which file made it. In four layers, the trace runs right to left: Gold shows a late rate that looks low, Silver shows 8 rows held with the rule named, Bronze shows the row with its source file and load time, and Raw still has the export as it arrived, ready to replay.">
+        <defs>
+          <filter id="m1bSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="23" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+          <pattern id="m1bHc" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(-38)"><line x1="0" y1="0" x2="0" y2="7" stroke="#986852" stroke-width="1" opacity=".5"/></pattern>
+          <marker id="m1bAr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#2B1D17" stroke-width="1.6" stroke-linecap="round"/></marker>
+        </defs>
+        <style>
+          .m1bH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m1bL { font: 600 12px Inter, sans-serif; fill: #2B1D17; }
+          .m1bS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m1bG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m1bA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m1bR { font: 800 11px Inter, sans-serif; fill: #991B1B; }
+          .m1bN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m1bA" x="30" y="28">THE SAME WRONG NUMBER, TWO LAKES</text>
+
+        <g filter="url(#m1bSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="200" y="50" width="640" height="72" rx="10" transform="rotate(-0.2 520 86)" fill="url(#m1bHc)"/>
+          <rect x="200" y="164" width="139" height="84" rx="10" transform="rotate(0.6 269 206)" fill="#FAF1EC"/>
+          <rect x="367" y="164" width="139" height="84" rx="10" transform="rotate(-0.5 436 206)" fill="#FAF1EC"/>
+          <rect x="534" y="164" width="139" height="84" rx="10" transform="rotate(0.5 603 206)" fill="#FAF1EC"/>
+          <rect x="701" y="164" width="139" height="84" rx="10" transform="rotate(-0.6 770 206)" fill="#E8B84A"/>
+          <path d="M698 206 L678 206" marker-end="url(#m1bAr)"/>
+          <path d="M531 206 L511 206" marker-end="url(#m1bAr)"/>
+          <path d="M364 206 L344 206" marker-end="url(#m1bAr)"/>
+        </g>
+
+        <text class="m1bH" x="30" y="78">One big folder</text>
+        <text class="m1bS" x="30" y="96">everything, side by side</text>
+        <rect x="212" y="62" width="616" height="48" rx="6" fill="#FFFFFF"/>
+        <text class="m1bL" x="222" y="80">exports, cleaned copies, a hand-fixed file and a report extract</text>
+        <text class="m1bR" x="222" y="98">a number is wrong: which file made it? nothing records that</text>
+
+        <text class="m1bH" x="30" y="192">Four layers</text>
+        <text class="m1bS" x="30" y="210">trace it back,</text>
+        <text class="m1bS" x="30" y="226">right to left</text>
+
+        <text class="m1bH" x="212" y="188">Raw</text>
+        <text class="m1bS" x="212" y="208">the export as it</text>
+        <text class="m1bS" x="212" y="224">arrived: replay it</text>
+        <text class="m1bH" x="379" y="188">Bronze</text>
+        <text class="m1bS" x="379" y="208">the row, its source</text>
+        <text class="m1bS" x="379" y="224">file, its load time</text>
+        <text class="m1bH" x="546" y="188">Silver</text>
+        <text class="m1bS" x="546" y="208">8 rows held, and</text>
+        <text class="m1bS" x="546" y="224">the rule is named</text>
+        <text class="m1bH" x="713" y="188">Gold</text>
+        <text class="m1bG" x="713" y="208">late rate looks</text>
+        <text class="m1bG" x="713" y="224">low: start here</text>
+
+        <text class="m1bN" x="30" y="290">Each layer records where its rows came from, so a wrong number has a path back to a file you can replay.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - layers do not prevent wrong numbers; they give every wrong number a route back to its source file</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Replay, blame, separate rules<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p><strong>Replay.</strong> If the cleaning logic was wrong for a month, you fix the job and run it again from Raw. That only works if Raw was never edited. S3 helps: with versioning enabled on a bucket, an overwrite keeps the earlier version and a delete adds a delete marker instead of removing the object (session 2).</p>
+        <p><strong>Blame.</strong> A Gold number points at Silver rows, a Silver row points at a Bronze row, and a Bronze row carries the name of the Raw file it came from. "The source sent it that way" and "our job broke it" become different, checkable statements.</p>
+        <p><strong>Separate rules.</strong> Raw may hold personal data and be readable by one job role only. Gold is readable by every analyst. Raw can move to cheaper storage after a year; intermediate layers can be deleted and rebuilt. One folder can have only one set of rules.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>What layers cost<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Cost</th><th>Why it appears</th></tr>
+          <tr><td>Storage several times over</td><td>The same order exists in Raw, Bronze and Silver, and is summarised in Gold</td></tr>
+          <tr><td>More jobs to run and watch</td><td>Three gates are at least three jobs, each with a schedule and a way to fail (session 6)</td></tr>
+          <tr><td>Delay</td><td>A row reaches Gold only after every gate has run</td></tr>
+          <tr><td>Promises to keep</td><td>A layer whose promise is broken once ("someone fixed a file in Bronze by hand") is worth less than no layer, because people still trust it</td></tr>
+        </table>
+        <p>For a team with one source and one report, that bill can be too high. The honest position: layers pay back when more than one person depends on the numbers, or when you expect to rerun history.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>Why not fix files in place<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>The Amazon S3 User Guide states that updates to a single key are atomic, and that there is no way to make atomic updates across keys. A table in a lake is many objects. Rewriting it in place means a reader can see some new files and some old ones. Writing the corrected rows to the next layer, and leaving the previous layer alone, avoids the half-updated state. Table formats such as Apache Iceberg solve the same problem differently; session 5 sets the two side by side as an open design choice.</p>
+        <p>The plain-language version of this argument, with no AWS in it, is in <a href="https://phoebefu6.github.io/learn-data-pipelines-with-phoebe/courses/03-the-cleanup-room.html">Learn Data Pipelines, session 3</a>.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>The pattern shows up in AWS customer stories.</strong> An AWS Big Data Blog post of 28 August 2026 about a consumer-goods group's lakehouse describes data models moving through a medallion structure: Bronze for raw ingested data, Silver for cleaned and conformed data, Gold for business-ready aggregates. The words are the customer's architecture, published by AWS; AWS's own prescriptive guide uses different names, which is the subject of Part 3.</p>
+    </div>
+  </section>
+
+  <section class="section" id="part-3">
+    <div class="section-kicker">
+      <span class="klabel">Part 3 · covers where the name comes from and how many layers there are</span>
+      <h2>Three vocabularies for one idea</h2>
+      <span class="tag concept">5 min live</span>
+    </div>
+    <p class="lede">"Medallion" is the name Databricks uses for its bronze, silver and gold layers, and the name is widely associated with that company. Its documentation defines the idea as a series of data layers that denote the quality of the data, and neither Databricks page read for this session says who coined the word. AWS's prescriptive guide describes the same progression with other names: raw, stage and analytics. The sessions here use four layers. None of the three counts is the correct one.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Three rows aligned on one scale from bytes as they arrived to aggregated tables. AWS guidance: an optional landing zone before the lake, then raw, then stage spanning the middle, then analytics. Databricks: bronze spanning the first two positions, then silver, then gold. These sessions: Raw, Bronze, Silver, Gold, one position each, filled gold.">
+        <defs>
+          <filter id="m1cSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="37" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+        </defs>
+        <style>
+          .m1cH { font: 800 12px Inter, sans-serif; fill: #2B1D17; }
+          .m1cL { font: 700 12px Inter, sans-serif; fill: #2B1D17; }
+          .m1cS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m1cG { font: 400 11px Inter, sans-serif; fill: #2B1D17; }
+          .m1cA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m1cN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m1cA" x="200" y="28">BEFORE THE LAKE</text>
+        <text class="m1cA" x="320" y="28">AS IT ARRIVED</text>
+        <text class="m1cA" x="455" y="28">ALL ROWS, TYPED</text>
+        <text class="m1cA" x="590" y="28">CLEAN, ONE PER KEY</text>
+        <text class="m1cA" x="725" y="28">AGGREGATED</text>
+
+        <g filter="url(#m1cSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="200" y="44" width="110" height="48" rx="8" transform="rotate(-0.6 255 68)" fill="#FFFFFF" stroke-dasharray="6 5"/>
+          <rect x="320" y="44" width="125" height="48" rx="8" transform="rotate(0.5 382 68)" fill="#FAF1EC"/>
+          <rect x="455" y="44" width="260" height="48" rx="8" transform="rotate(-0.3 585 68)" fill="#FAF1EC"/>
+          <rect x="725" y="44" width="125" height="48" rx="8" transform="rotate(0.5 787 68)" fill="#FAF1EC"/>
+
+          <rect x="320" y="116" width="260" height="48" rx="8" transform="rotate(0.3 450 140)" fill="#FAF1EC"/>
+          <rect x="590" y="116" width="125" height="48" rx="8" transform="rotate(-0.5 652 140)" fill="#FAF1EC"/>
+          <rect x="725" y="116" width="125" height="48" rx="8" transform="rotate(0.4 787 140)" fill="#FAF1EC"/>
+
+          <rect x="320" y="188" width="125" height="48" rx="8" transform="rotate(-0.5 382 212)" fill="#E8B84A"/>
+          <rect x="455" y="188" width="125" height="48" rx="8" transform="rotate(0.5 517 212)" fill="#E8B84A"/>
+          <rect x="590" y="188" width="125" height="48" rx="8" transform="rotate(-0.4 652 212)" fill="#E8B84A"/>
+          <rect x="725" y="188" width="125" height="48" rx="8" transform="rotate(0.5 787 212)" fill="#E8B84A"/>
+        </g>
+
+        <text class="m1cH" x="30" y="64">AWS guidance</text>
+        <text class="m1cS" x="30" y="82">Prescriptive Guidance</text>
+        <text class="m1cL" x="210" y="64">landing zone</text>
+        <text class="m1cS" x="210" y="80">optional</text>
+        <text class="m1cL" x="330" y="64">raw</text>
+        <text class="m1cS" x="330" y="80">as first ingested</text>
+        <text class="m1cL" x="465" y="64">stage</text>
+        <text class="m1cS" x="465" y="80">validated, such as CSV to Parquet</text>
+        <text class="m1cL" x="735" y="64">analytics</text>
+        <text class="m1cS" x="735" y="80">for a use case</text>
+
+        <text class="m1cH" x="30" y="136">Databricks</text>
+        <text class="m1cS" x="30" y="154">medallion docs</text>
+        <text class="m1cL" x="330" y="136">bronze</text>
+        <text class="m1cS" x="330" y="152">raw, unvalidated; where data lands</text>
+        <text class="m1cL" x="600" y="136">silver</text>
+        <text class="m1cS" x="600" y="152">checked, cleaned</text>
+        <text class="m1cL" x="735" y="136">gold</text>
+        <text class="m1cS" x="735" y="152">refined for use</text>
+
+        <text class="m1cH" x="30" y="208">These sessions</text>
+        <text class="m1cS" x="30" y="226">four promises</text>
+        <text class="m1cL" x="330" y="208">Raw</text>
+        <text class="m1cG" x="330" y="224">untouched files</text>
+        <text class="m1cL" x="465" y="208">Bronze</text>
+        <text class="m1cG" x="465" y="224">every landed row</text>
+        <text class="m1cL" x="600" y="208">Silver</text>
+        <text class="m1cG" x="600" y="224">checked, deduped</text>
+        <text class="m1cL" x="735" y="208">Gold</text>
+        <text class="m1cG" x="735" y="224">published tables</text>
+
+        <text class="m1cN" x="30" y="276">Three vocabularies, one idea. How many layers is a design choice: many teams fold Raw and Bronze into one.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - AWS says raw, stage, analytics; Databricks says bronze, silver, gold; the columns line up, the counts do not</figcaption>
+    </figure>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>How the three line up<span class="mini">3 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <table class="clean">
+          <tr><th>Source</th><th>Layers it names</th><th>What is different</th></tr>
+          <tr><td>AWS Prescriptive Guidance (bucket naming guide)</td><td>raw, stage, analytics; plus an optional landing zone</td><td>The landing zone sits <em>before</em> raw and exists for masking sensitive data, not as a general staging area</td></tr>
+          <tr><td>Databricks (glossary and docs)</td><td>bronze, silver, gold</td><td>Bronze is itself the landing point; no separate raw layer is described. The docs call the pattern a recommended practice, not a requirement</td></tr>
+          <tr><td>These six sessions</td><td>Raw, Bronze, Silver, Gold</td><td>Raw (the bytes) and Bronze (the same rows, queryable) are kept apart so the extract job has a promise of its own</td></tr>
+        </table>
+        <p>The line-up in the figure is a reading of the definitions, made for teaching. AWS publishes no table mapping its layer names to bronze, silver and gold.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode live">Live</span>Is Raw a separate layer from Bronze?<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>Practitioners disagree, and both sides have a case.</p>
+        <p><strong>One layer.</strong> If the source already sends Parquet or a database change feed, a second copy that differs only in file format doubles the storage and adds a job that can fail. Databricks' description, where bronze is where the data lands, is this position.</p>
+        <p><strong>Two layers.</strong> If the source sends CSV or JSON, the first conversion is where types are guessed and rows can be lost. Keeping the original bytes means that conversion can be redone. AWS's guide, which keeps original formats in raw and Parquet in stage, leans this way.</p>
+        <p>Ironbark Freight exports CSV from Redshift and pulls JSON from a carrier's API, so it keeps both. Your lake may not need to. What matters is that each layer you keep has a promise someone can check.</p>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span class="mode self">Self-study</span>The same idea on Databricks<span class="mini">2 min</span><span class="caret">▶</span></summary>
+      <div class="body">
+        <p>On Databricks the layers are usually Delta tables, which add a transaction log, time travel and merge operations to files in object storage. That is taught in <a href="https://phoebefu6.github.io/learn-databricks-with-phoebe/">Learn Databricks</a>. These sessions build the same layers with plain Parquet on S3 and AWS Glue jobs, and name the point (session 5) where a table format would earn its place.</p>
+        <p>S3 layout and Parquet themselves are in <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b1-s3-layout-and-parquet.html">Learn AWS, deep dive 1</a>; the Glue Data Catalog, which lets Athena find these files, is in <a href="https://phoebefu6.github.io/learn-aws-with-phoebe/courses/b3-the-glue-catalog.html">deep dive 3</a>.</p>
+      </div>
+    </details>
+
+    <div class="callout example">
+      <span class="ex-pill">Real world</span>
+      <p><strong>A name is not a standard.</strong> There is no specification behind the word medallion, no conformance test, and no rule that says a lake has three layers or four. The Databricks documentation itself says following the pattern is a recommended best practice but not a requirement. Treat any diagram, including the ones on this page, as one team's answer to the question "what does each layer promise?".</p>
+    </div>
+  </section>
+
+  <section class="section" id="demo-1">
+    <div class="section-kicker">
+      <span class="klabel">Build-along</span>
+      <h2>Sort twelve files into the layer each has earned</h2>
+      <span class="tag demo">★ 22 min · everyone builds</span>
+    </div>
+    <p class="lede">Ironbark Freight (Constructed Ironbark Freight example) has a lake that grew without rules. Below are twelve object paths found in it. You will read each path as evidence, decide which layer's promise the file can keep, and write the promise sheet the team should have had on day one. Two of the twelve have earned no layer at all.</p>
+
+    <figure class="zoomable">
+      <svg viewBox="0 0 880 222" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="One object path split into five parts: bronze, the layer and the promise it claims; orders, the table and what the rows are; ingest_date=2026-11-03, the partition and when the job loaded it; part-0000, the file, numbered by a job; and .parquet, the format, columnar and queryable.">
+        <defs>
+          <filter id="m1dSk" x="-3%" y="-3%" width="106%" height="106%"><feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="41" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.4" xChannelSelector="R" yChannelSelector="G"/></filter>
+        </defs>
+        <style>
+          .m1dC { font: 700 11px ui-monospace, Menlo, monospace; fill: #2B1D17; }
+          .m1dL { font: 700 12px Inter, sans-serif; fill: #2B1D17; }
+          .m1dS { font: 400 11px Inter, sans-serif; fill: #6B5549; }
+          .m1dA { font: 700 11px Inter, sans-serif; fill: #986852; }
+          .m1dN { font: 400 12px Inter, sans-serif; fill: #6B5549; }
+        </style>
+
+        <text class="m1dA" x="30" y="28">ONE OBJECT PATH, READ AS EVIDENCE (CONSTRUCTED)</text>
+
+        <g filter="url(#m1dSk)" fill="none" stroke="#2B1D17" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="30" y="50" width="110" height="46" rx="8" transform="rotate(-0.8 85 73)" fill="#E8B84A"/>
+          <rect x="155" y="50" width="110" height="46" rx="8" transform="rotate(0.7 210 73)" fill="#FAF1EC"/>
+          <rect x="280" y="50" width="250" height="46" rx="8" transform="rotate(-0.3 405 73)" fill="#FAF1EC"/>
+          <rect x="545" y="50" width="150" height="46" rx="8" transform="rotate(0.6 620 73)" fill="#FAF1EC"/>
+          <rect x="710" y="50" width="130" height="46" rx="8" transform="rotate(-0.6 775 73)" fill="#FAF1EC"/>
+          <path d="M85 100 L85 118"/>
+          <path d="M210 100 L210 118"/>
+          <path d="M405 100 L405 118"/>
+          <path d="M620 100 L620 118"/>
+          <path d="M775 100 L775 118"/>
+        </g>
+
+        <text class="m1dC" x="44" y="78">bronze/</text>
+        <text class="m1dC" x="169" y="78">orders/</text>
+        <text class="m1dC" x="294" y="78">ingest_date=2026-11-03/</text>
+        <text class="m1dC" x="559" y="78">part-0000</text>
+        <text class="m1dC" x="724" y="78">.parquet</text>
+
+        <text class="m1dL" x="34" y="138">Layer</text>
+        <text class="m1dS" x="34" y="156">promise it claims</text>
+        <text class="m1dL" x="159" y="138">Table</text>
+        <text class="m1dS" x="159" y="156">what the rows are</text>
+        <text class="m1dL" x="294" y="138">Partition</text>
+        <text class="m1dS" x="294" y="156">when the job loaded these rows</text>
+        <text class="m1dL" x="559" y="138">File</text>
+        <text class="m1dS" x="559" y="156">numbered by a job</text>
+        <text class="m1dL" x="724" y="138">Format</text>
+        <text class="m1dS" x="724" y="156">columnar: queryable</text>
+
+        <text class="m1dN" x="30" y="200">Read a path left to right: the layer it claims, the table, the load date, and who wrote it, a job or a person.</text>
+      </svg>
+      <figcaption>🔍 Click to zoom - a path is a claim; the layer named at the front is only true if the rest of the path, and the file, back it up</figcaption>
+    </figure>
+
+    <div class="steps">
+      <div class="step">
+        <p><strong>Read one path as evidence.</strong> In S3 there are no folders, only keys: the slashes are part of the object's name, and the console draws them as folders. So a path is all you have before you open the file. Use the figure above on this one and say which promise it could keep.</p>
+        <div class="prompt-box good"><span class="label">★ Step 1 · one path, four clues (constructed)</span>silver/orders/purchase_month=2026-11/part-0000.parquet
+
+layer claimed   silver         -> one row per order_id, rules passed
+table           orders
+partition       purchase_month -> a business date, not a load date
+file            part-0000      -> written by a job, not by hand</div>
+      </div>
+      <div class="step">
+        <p><strong>Sort the twelve.</strong> Pick a layer for each path, then check. The reasons appear under each row. Look hardest at where the partition is a load date (Bronze thinking) and where it is a business date (Silver and Gold thinking).</p>
+        <div class="mdl-bench" data-mode="sort"></div>
+      </div>
+      <div class="step">
+        <p><strong>Deal with the two that earned nothing.</strong> A spreadsheet with "FINAL_v2_fixed" in its name has no source and no date, so no layer can vouch for it. A file whose name ends in "(copy)" inside Bronze was put there by a person, and breaks the promise that Bronze equals what landed. The fix is the same for both: nothing enters a layer except through its gate.</p>
+      </div>
+      <div class="step">
+        <p><strong>See what listing a layer looks like.</strong> With the AWS command line, one command lists every object under a prefix. You are not running this; read the output and find the load date and the file a job wrote. The bucket name follows the pattern in AWS's naming guide: company, layer, Region, account, environment. The account id is a documentation placeholder.</p>
+        <div class="prompt-box good"><span class="label">★ Step 4 · the command, and illustrative output (not run against AWS)</span>aws s3 ls s3://ironbark-bronze-apsoutheast1-111122223333-dev/orders/ --recursive
+
+2026-11-04 02:14:09    1843201 orders/ingest_date=2026-11-03/part-0000.parquet
+2026-11-05 02:13:51    1790455 orders/ingest_date=2026-11-04/part-0000.parquet
+2026-11-06 02:14:30    1911872 orders/ingest_date=2026-11-05/part-0000.parquet</div>
+      </div>
+      <div class="step">
+        <p><strong>Write the promise sheet.</strong> One line per layer: the promise, the check that proves it, and who may write there. This is the page the next five sessions fill in.</p>
+        <div class="prompt-box good"><span class="label">★ Step 5 · Ironbark Freight's layer promise sheet (constructed)</span>LAYER    PROMISE                                   PROVED BY                         WRITTEN BY
+Raw      bytes as the source sent them            manifest: file count and row count   the export only
+Bronze   every landed row, once, as Parquet       row count equals the manifest        the extract job only
+Silver   one typed row per order_id, rules pass   data quality rules + quarantine      the transform job only
+Gold     schema, freshness and owner published    months complete, contract checked    the aggregate job only
+No person writes into any layer by hand.</div>
+      </div>
+    </div>
+
+    <div class="callout tip">
+      <p><strong>The fourth column is the one teams skip.</strong> A promise holds only if exactly one job can write to the layer. The permissions that enforce that (an IAM role per job, a bucket policy per layer) belong to the AWS Foundation course that comes next in this series.</p>
+    </div>
+  </section>
+
+  <section class="section" id="exercise">
+    <div class="section-kicker">
+      <span class="klabel">Homework</span>
+      <h2>Before session 2</h2>
+      <span class="tag exercise">30 min</span>
+    </div>
+    <ol>
+      <li><strong>List ten files from a shared drive or bucket you use.</strong> For each, write the layer it has earned, or "none yet", with the clue that decided it.</li>
+      <li><strong>Write your own promise sheet.</strong> Three or four layers, one promise each, and the check that would prove it. If you cannot name the check, the promise is a hope.</li>
+      <li><strong>Find one number you could not trace.</strong> Pick a figure from a recent report and try to walk it back to a source file. Note where the trail stops.</li>
+      <li><strong>Decide whether Raw and Bronze are one layer for you.</strong> Write two sentences: what your sources send, and what you would lose by keeping only one copy.</li>
+    </ol>
+  </section>
+
+  <section class="section" id="quiz">
+    <div class="section-kicker">
+      <span class="klabel">Check yourself</span>
+      <h2>Three questions</h2>
+    </div>
+    <p>Clear all three and session 1 gets stamped in your passport.</p>
+
+    <div class="quiz-q" data-answer="1">
+      <p class="qtext">1 · The Bronze extract job finds an order row whose purchase date is the text "N/A". What should Bronze do with it?</p>
+      <button class="qopt" type="button">A · Drop it, so Silver never sees a bad row</button>
+      <button class="qopt" type="button">B · Keep it, with its source file recorded: Bronze promises every landed row, and the type check belongs to the next gate</button>
+      <button class="qopt" type="button">C · Replace "N/A" with today's date</button>
+      <button class="qopt" type="button">D · Stop the whole job until someone fixes the source</button>
+      <p class="qwhy">Bronze is about completeness. Dropping the row destroys the evidence that the source sent it; the Bronze to Silver gate will hold it in quarantine with a reason.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="3">
+      <p class="qtext">2 · AWS's prescriptive guide names raw, stage and analytics. Databricks names bronze, silver and gold. These sessions use four layers. Which statement is accurate?</p>
+      <button class="qopt" type="button">A · Three layers is the AWS standard, so four is wrong on AWS</button>
+      <button class="qopt" type="button">B · Medallion is a formal specification with a fixed layer count</button>
+      <button class="qopt" type="button">C · AWS publishes an official mapping from its layer names to bronze, silver and gold</button>
+      <button class="qopt" type="button">D · The number of layers is a design choice; what matters is that each layer kept has a promise someone can check</button>
+      <p class="qwhy">The sources use different names and counts, and neither is a standard. Folding Raw and Bronze together is a reasonable choice when the source already sends a queryable format.</p>
+    </div>
+
+    <div class="quiz-q" data-answer="0">
+      <p class="qtext">3 · A dashboard's late rate looks too low. In a layered lake, what is the first useful move?</p>
+      <button class="qopt" type="button">A · Walk it back: the Gold table, the Silver rows and quarantine behind it, the Bronze rows and their source files, then the Raw file</button>
+      <button class="qopt" type="button">B · Edit the Gold table by hand until it looks right</button>
+      <button class="qopt" type="button">C · Delete Bronze and Silver and rerun everything</button>
+      <button class="qopt" type="button">D · Add a fifth layer</button>
+      <p class="qwhy">Layers exist to give a wrong number a path back. Each step either clears a layer or shows where the row went missing, and Raw is still there to replay from.</p>
+    </div>
+
+    <p class="quiz-score"></p>
+  </section>
+
+  <section class="section" id="official">
+    <div class="section-kicker">
+      <span class="klabel">Sources covered</span>
+      <h2>What this session teaches, and where it came from</h2>
+    </div>
+    <div class="covered">
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Databricks: medallion architecture glossary and docs</span><span class="note">The term, the three layer definitions, "a recommended best practice but not a requirement"; read at source 2026-11-29. Neither page says who coined the word</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">AWS Prescriptive Guidance: bucket and path names for data lake layers</span><span class="note">Layer names (raw, stage, analytics, optional landing zone) and path strings read in the German edition 2026-11-29; English pages unavailable that day, so descriptions and reasons are reported</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Amazon S3 User Guide</span><span class="note">Keys and prefixes, folders as a console idea, single-key atomic updates, versioning and delete markers; read at source 2026-11-29</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">AWS Glue Data Quality overview and AWS Big Data Blog (28 Aug 2026)</span><span class="note">Identifying and quarantining failed records; a customer's Bronze, Silver, Gold structure; read at source</span></div>
+      <div class="covered-row"><span class="status pill light">◐</span><span class="name">Four layers instead of three</span><span class="note">A teaching choice, with the case for one layer and for two set side by side; not an AWS or Databricks recommendation</span></div>
+      <div class="covered-row"><span class="status pill solid">✓</span><span class="name">Ironbark Freight</span><span class="note">Constructed example; its buckets, files, listing output and promise sheet are invented for teaching, and no command on this page was run against AWS</span></div>
+    </div>
+    <p class="mono" style="margin-top:14px">Every fact on this page, and its verification tier, is recorded in the course's source map.</p>
+  </section>
+
+  <section class="cheat" id="cheatsheet">
+    <h3>Session 1 cheat sheet <span>· pin this</span></h3>
+    <div class="grid-2">
+      <div class="cheat-item"><b>Raw</b><span>The bytes as the source sent them. Never edited. Kept so you can replay.</span></div>
+      <div class="cheat-item"><b>Bronze</b><span>Every landed row, exactly once, as Parquet, with its source file and load date.</span></div>
+      <div class="cheat-item"><b>Silver</b><span>One typed row per business key. Rules passed. Failures in quarantine with the rule's name.</span></div>
+      <div class="cheat-item"><b>Gold</b><span>Tables people query: schema written down, freshness stated, an owner named.</span></div>
+      <div class="cheat-item"><b>A gate</b><span>A check a job runs before a row moves right. Two exits: promoted, or quarantined with a reason.</span></div>
+      <div class="cheat-item"><b>How many layers</b><span>A design choice. AWS names three, Databricks three, here four. Keep a layer only if its promise can be checked.</span></div>
+    </div>
+  </section>
+
+  <div class="callout next">
+    <span class="nx-pill">Next session</span>
+    <p>Raw has the hardest promise to keep, because keeping it means doing nothing to the data. Session 2 designs Ironbark Freight's landing layout: a prefix per source and date, a manifest beside every batch, and the S3 settings that stop anyone, including you, from editing what arrived.</p>
+  </div>
+
+  <footer class="pagefoot">
+    <span>Session 1 of 6 · learn-medallion-lake-aws-with-phoebe · by Phoebe Fu &nbsp;·&nbsp; 📚 <a href="https://phoebefu6.github.io/learn-with-phoebe/">Learn with Phoebe ↗</a></span>
+    <span><a href="../index.html">← Course home</a> &nbsp;·&nbsp; <a href="02-raw-land-it-untouched.html">Next: Raw: land it untouched →</a></span>
+  </footer>
+
+</main>
+
+<script src="../assets/mdl-sample.js?v=1"></script>
+<script src="../assets/mdl-live.js?v=1"></script>
+<script src="../assets/app.js?v=1"></script>
+</body>
+</html>
