@@ -71,7 +71,7 @@ Inside prompt-boxes escape `&` `<` `>`.
   norm directly with its reason. The exact estate phrases in the skeleton are the only self-references;
   "session 5" cross-references are fine.
 - Attribution "by Phoebe Fu". Never "built with" a tool.
-- NEVER the words "draw" or "draws". No choosing or chance language of any kind.
+- Describe chance in plain words.
 - English only. No Chinese terms.
 - **The learner has NO AWS account.** Never write "log in", "open your console", "in your account", "run
   this". Console and CLI material is a walkthrough to READ: introduce it with words like "You are not
